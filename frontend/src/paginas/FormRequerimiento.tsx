@@ -1,11 +1,11 @@
 import { useQuery } from '@tanstack/react-query'
-import { ImagePlus, Plus, Send, Save, ShieldCheck, Trash2, X } from 'lucide-react'
+import { ChevronDown, FileSpreadsheet, ImagePlus, Plus, Send, Save, ShieldCheck, Sparkles, Trash2, X } from 'lucide-react'
 import { useEffect, useState, type KeyboardEvent } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import { toast } from 'sonner'
 import { api } from '../api'
 import { useSesion } from '../auth'
-import { Aviso, Boton, Campo, Cargando, EncabezadoPagina, Tarjeta } from '../componentes/ui'
+import { Aviso, Boton, Campo, Cargando, EncabezadoPagina, Tarjeta, ZonaArchivo } from '../componentes/ui'
 import type { Catalogos, Requerimiento } from '../tipos'
 
 interface ItemForm {
@@ -46,6 +46,33 @@ export function FormRequerimiento() {
   const [sitioNuevo, setSitioNuevo] = useState('')
   const [guardando, setGuardando] = useState<'' | 'borrador' | 'enviar'>('')
   const [error, setError] = useState('')
+  const [documento, setDocumento] = useState<{ ruta: string; nombre: string } | null>(null)
+  const [leyendo, setLeyendo] = useState(false)
+  const [verFuentes, setVerFuentes] = useState(false)
+
+  const leerDocumento = async (archivo: File) => {
+    setLeyendo(true)
+    setError('')
+    try {
+      const f = new FormData()
+      f.append('archivo', archivo)
+      const r = await api<{
+        documento: string; nombre: string; nombre_cargo: string; destino: string; area: string; justificacion: string
+        fecha_requerida: string; items: Omit<ItemForm, 'acepta_equivalentes'>[]
+      }>('/requerimientos/extraer', { formulario: f })
+      setDocumento({ ruta: r.documento, nombre: r.nombre })
+      setCab((c) => ({
+        ...c, nombre_cargo: r.nombre_cargo || c.nombre_cargo, destino: r.destino || c.destino, area: r.area || c.area,
+        justificacion: r.justificacion || c.justificacion, fecha_requerida: /^\d{4}-\d{2}-\d{2}$/.test(r.fecha_requerida) ? r.fecha_requerida : c.fecha_requerida,
+      }))
+      setItems(r.items.map((i) => ({ ...itemVacio(), ...i })))
+      toast.success(`El agente leyó ${r.items.length} elemento(s) del documento`, { description: 'Revíselos antes de enviar' })
+    } catch (err) {
+      setError((err as Error).message)
+    } finally {
+      setLeyendo(false)
+    }
+  }
 
   useEffect(() => {
     if (!existente) return
@@ -82,7 +109,7 @@ export function FormRequerimiento() {
     try {
       const cuerpo = {
         ...cab, fecha_requerida: cab.fecha_requerida || null, fuentes, sitios_extra: sitioNuevo.trim() ? [...sitios, sitioNuevo.trim()] : sitios,
-        proveedores_sugeridos: [], enviar: false,
+        proveedores_sugeridos: [], enviar: false, documento: documento?.ruta ?? '',
         items: validos.map(({ archivo: _a, imagen: _i, ...resto }) => ({ ...resto, cantidad: Number(resto.cantidad) })),
       }
       const req = await api<Requerimiento>(editando ? `/requerimientos/${id}` : '/requerimientos', {
@@ -98,7 +125,7 @@ export function FormRequerimiento() {
       }
       if (enviar) await api(`/requerimientos/${req.id}/enviar`, { metodo: 'POST' })
       toast.success(enviar
-        ? (cat?.flujo.verificacion_area ? 'Requerimiento enviado a verificación del área' : 'Requerimiento enviado: el agente comenzó el estudio de mercado')
+        ? 'Enviado: el agente ya está cotizando'
         : 'Borrador guardado')
       navegar(`/requerimientos/${req.id}`)
     } catch (err) {
@@ -112,10 +139,29 @@ export function FormRequerimiento() {
 
   return (
     <>
-      <EncabezadoPagina titulo={editando ? `Editar ${existente?.consecutivo}` : 'Nuevo requerimiento'}
-        subtitulo="Formato de requerimiento UPARSISTEM SAS — cualquier tipo de bien o insumo" />
+      <EncabezadoPagina antetitulo="Fuera de clases" titulo={editando ? `Editar ${existente?.consecutivo}` : 'Nuevo requerimiento'}
+        subtitulo="Para compras de la institución que no salen de una clase (equipos, papelería, mantenimiento…). El agente cotiza y arma las órdenes; financiera aprueba." />
 
       <div className="space-y-5">
+        {!editando && (
+          <div className="vidrio borde-degradado p-5">
+            <div className="mb-3 flex items-center gap-2">
+              <Sparkles className="size-4 text-marca-500" />
+              <h2 className="text-[15px] font-semibold text-slate-950">¿Ya lo tiene en un documento?</h2>
+            </div>
+            {documento ? (
+              <Aviso tipo="exito" className="flex items-center gap-2">
+                <FileSpreadsheet className="size-4 shrink-0" />
+                <span className="flex-1">Datos tomados de <b>{documento.nombre}</b>. Revise y corrija lo que haga falta.</span>
+                <button className="text-xs underline" onClick={() => setDocumento(null)}>Subir otro</button>
+              </Aviso>
+            ) : (
+              <ZonaArchivo aceptar=".pdf,.xlsx,.xlsm,.docx,.csv,.txt" cargando={leyendo} alElegir={(f) => leerDocumento(f[0])}
+                texto={<>Suba el formato de requerimiento, una lista o una cotización — <span className="text-marca-600 underline">PDF, Excel o Word</span></>}
+                ayuda="El agente llena el formulario por usted. También puede escribirlo a mano abajo." />
+            )}
+          </div>
+        )}
         <Tarjeta titulo="1. Datos de la solicitud">
           <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
             <Campo etiqueta="Nombre y cargo del solicitante *">
@@ -198,7 +244,7 @@ export function FormRequerimiento() {
                   </Campo>
                   <div className="md:col-span-2">
                     <span className="etiqueta">Imagen de referencia</span>
-                    <label className="flex cursor-pointer items-center gap-1.5 truncate rounded-lg border border-dashed border-slate-300 bg-white px-2 py-2 text-xs text-slate-600 hover:border-marca-400">
+                    <label className="flex cursor-pointer items-center gap-1.5 truncate rounded-lg border border-dashed border-slate-300 bg-slate-50 px-2 py-2 text-xs text-slate-600 hover:border-marca-400">
                       <ImagePlus className="size-4 shrink-0" />
                       <span className="truncate">{it.archivo?.name ?? (it.imagen ? 'Cambiar imagen' : 'Adjuntar')}</span>
                       <input type="file" accept="image/*" className="hidden" onChange={(e) => cambiarItem(n, 'archivo', e.target.files?.[0] ?? null)} />
@@ -211,11 +257,15 @@ export function FormRequerimiento() {
           <datalist id="unidades">{cat?.unidades.map((u) => <option key={u} value={u} />)}</datalist>
         </Tarjeta>
 
-        <Tarjeta titulo="3. ¿Dónde cotizar?">
-          <p className="mb-3 text-sm text-slate-600">
-            Si no marca ninguna, el agente elige las tiendas que mejor cubren cada tipo de producto y además busca en
-            internet. Las marcadas se consultan siempre.
+        <Tarjeta titulo={<button type="button" onClick={() => setVerFuentes(!verFuentes)} className="flex items-center gap-2">
+          3. Sugerir dónde cotizar <span className="text-xs font-normal text-slate-500">(opcional)</span>
+          <ChevronDown className={`size-4 text-slate-500 transition ${verFuentes ? 'rotate-180' : ''}`} />
+        </button>}>
+          <p className={`text-sm text-slate-600 ${verFuentes ? 'mb-3' : ''}`}>
+            No hace falta: el agente sabe dónde se ha comprado cada cosa antes y elige las tiendas que mejor cubren cada
+            producto. Si quiere que además mire una tienda en particular, márquela.
           </p>
+          {verFuentes && <>
           <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
             {verificables.map((f) => (
               <label key={f.clave} className={`flex cursor-pointer items-start gap-2 rounded-lg border p-2.5 text-sm transition
@@ -231,7 +281,7 @@ export function FormRequerimiento() {
           </div>
           <div className="mt-4">
             <span className="etiqueta">Otros almacenes o sitios web (escriba y presione Enter)</span>
-            <div className="flex flex-wrap items-center gap-1.5 rounded-lg border border-slate-300 bg-white p-1.5">
+            <div className="flex flex-wrap items-center gap-1.5 rounded-lg border border-slate-300 bg-slate-50 p-1.5">
               {sitios.map((s) => (
                 <span key={s} className="flex items-center gap-1 rounded bg-slate-100 px-2 py-1 text-xs">
                   {s}<button onClick={() => setSitios(sitios.filter((x) => x !== s))}><X className="size-3" /></button>
@@ -245,6 +295,7 @@ export function FormRequerimiento() {
               busca en internet. Los proveedores locales sin tienda en línea se cotizan desde compras con cotización formal.
             </p>
           </div>
+          </>}
         </Tarjeta>
 
         {error && <Aviso tipo="error">{error}</Aviso>}
@@ -254,7 +305,7 @@ export function FormRequerimiento() {
             Guardar borrador
           </Boton>
           <Boton icono={<Send className="size-4" />} cargando={guardando === 'enviar'} disabled={!!guardando} onClick={() => guardar(true)}>
-            {cat?.flujo.verificacion_area ? 'Enviar a verificación' : 'Enviar al agente de compras'}
+            Enviar al agente
           </Boton>
         </div>
       </div>

@@ -27,7 +27,7 @@ export function Proveedores() {
   return (
     <>
       <EncabezadoPagina titulo="Proveedores" subtitulo="Listado de proveedores recurrentes de UPARSISTEM (importado del Excel) y nuevos registros"
-        acciones={tiene('compras') && <Boton icono={<Plus className="size-4" />} onClick={() => setEditando({ ...VACIO })}>Nuevo proveedor</Boton>} />
+        acciones={tiene('financiera') && <Boton icono={<Plus className="size-4" />} onClick={() => setEditando({ ...VACIO })}>Nuevo proveedor</Boton>} />
       <Tarjeta sinPadding>
         <div className="flex flex-wrap items-center gap-2 border-b border-slate-100 p-3">
           <form className="relative min-w-56 flex-1" onSubmit={(e) => { e.preventDefault(); setBuscar(q) }}>
@@ -45,7 +45,7 @@ export function Proveedores() {
               <thead className="sticky top-0"><tr><th>Nombre</th><th>Identificación</th><th>Ciudad</th><th>Contacto</th><th>Recurrente</th></tr></thead>
               <tbody>
                 {data.map((p) => (
-                  <tr key={p.id} className={`${tiene('compras') ? 'cursor-pointer' : ''} ${p.activo ? '' : 'opacity-50'}`} onClick={() => tiene('compras') && setEditando(p)}>
+                  <tr key={p.id} className={`${tiene('financiera') ? 'cursor-pointer' : ''} ${p.activo ? '' : 'opacity-50'}`} onClick={() => tiene('financiera') && setEditando(p)}>
                     <td className="font-medium">{p.nombre}{p.notas && <div className="text-xs font-normal text-slate-500">{p.notas}</div>}</td>
                     <td className="whitespace-nowrap">{p.tipo_identificacion === 'NIT' ? 'NIT' : 'CC'} {p.nit}</td>
                     <td>{p.ciudad}</td>

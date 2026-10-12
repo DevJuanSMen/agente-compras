@@ -6,17 +6,23 @@ import { Toaster } from 'sonner'
 import { ProveedorSesion, useSesion } from './auth'
 import { Layout } from './componentes/Layout'
 import { Cargando } from './componentes/ui'
+import '@fontsource-variable/inter'
+import '@fontsource-variable/space-grotesk'
 import './index.css'
+import { Clases } from './paginas/Clases'
 import { Configuracion } from './paginas/Configuracion'
 import { Cuenta } from './paginas/Cuenta'
+import { DetalleClase } from './paginas/DetalleClase'
 import { DetalleOrden } from './paginas/DetalleOrden'
 import { DetalleRequerimiento } from './paginas/DetalleRequerimiento'
 import { Entrar } from './paginas/Entrar'
 import { Facturas } from './paginas/Facturas'
 import { FormRequerimiento } from './paginas/FormRequerimiento'
+import { Memoria } from './paginas/Memoria'
 import { Ordenes } from './paginas/Ordenes'
 import { Proveedores } from './paginas/Proveedores'
 import { Requerimientos } from './paginas/Requerimientos'
+import { RutaCompra } from './paginas/RutaCompra'
 import { Tablero } from './paginas/Tablero'
 import { Usuarios } from './paginas/Usuarios'
 
@@ -46,6 +52,10 @@ createRoot(document.getElementById('root')!).render(
               <Route path="requerimientos/nuevo" element={<FormRequerimiento />} />
               <Route path="requerimientos/:id" element={<DetalleRequerimiento />} />
               <Route path="requerimientos/:id/editar" element={<FormRequerimiento />} />
+              <Route path="requerimientos/:id/ruta" element={<RutaCompra />} />
+              <Route path="clases" element={<Clases />} />
+              <Route path="clases/:id" element={<DetalleClase />} />
+              <Route path="memoria" element={<Memoria />} />
               <Route path="ordenes" element={<Ordenes />} />
               <Route path="ordenes/:id" element={<DetalleOrden />} />
               <Route path="facturas" element={<Facturas />} />
@@ -56,7 +66,7 @@ createRoot(document.getElementById('root')!).render(
               <Route path="*" element={<Navigate to="/" replace />} />
             </Route>
           </Routes>
-          <Toaster position="top-right" richColors closeButton />
+          <Toaster position="top-right" theme="dark" richColors closeButton />
         </ProveedorSesion>
       </BrowserRouter>
     </QueryClientProvider>

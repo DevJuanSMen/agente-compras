@@ -12,18 +12,15 @@ from .seguridad import hashear
 
 log = logging.getLogger("compras.semilla")
 
-# Cuentas iniciales, una por rol del flujograma. Todas deben cambiar la clave
-# en el primer ingreso. El administrador las renombra con los responsables
-# reales (Maria Isabel Daza en compras, Jose Alberto Morillo / Doriana Buelvas
-# en aprobacion, Dayana Tovar en ordenes, etc.).
+# Cuentas iniciales. v2: solo dos roles de trabajo (quien pide y quien aprueba
+# el dinero); el resto lo hace el agente. Todas deben cambiar la clave en el
+# primer ingreso.
 USUARIOS_INICIALES = [
     ("Administrador del sistema", "admin@uparsistem.edu.co", "Administrador", "Sistemas", ["admin"]),
-    ("Solicitante de prueba", "solicitante@uparsistem.edu.co", "Docente", "Sede principal - Académica", ["solicitante"]),
-    ("Verificador de área", "verificador@uparsistem.edu.co", "Inventario y mantenimiento", "Inventario", ["verificador", "solicitante"]),
-    ("Analista de compras", "compras@uparsistem.edu.co", "Compras", "Compras", ["compras", "solicitante"]),
-    ("Aprobador financiero", "aprobador@uparsistem.edu.co", "Dirección financiera", "Gerencia", ["aprobador"]),
-    ("Tesorería", "tesoreria@uparsistem.edu.co", "Tesorería y contabilidad", "Contabilidad", ["tesoreria"]),
+    ("Docente de prueba", "docente@uparsistem.edu.co", "Docente", "Sede principal - Académica", ["solicitante"]),
+    ("Financiera", "financiera@uparsistem.edu.co", "Dirección financiera", "Gerencia", ["financiera"]),
 ]
+EMAIL_AGENTE = "agente@sistema.local"
 
 
 HOSTS_INTERNOS = {"https://tienda.exito.com/": "https://www.exito.com/",
@@ -72,6 +69,13 @@ def sembrar(db: Session) -> None:
             db.add(Usuario(nombre=nombre, email=email, cargo=cargo, area=area, roles=roles, clave_hash=clave,
                            debe_cambiar_clave=True))
         log.info("Usuarios iniciales creados (clave inicial: %s)", CLAVE_INICIAL)
+    if not db.scalar(select(Usuario).where(Usuario.email == EMAIL_AGENTE)):
+        # Autor de lo que hace el agente solo (ordenes, mensajes). No puede entrar.
+        import secrets
+
+        db.add(Usuario(nombre="Agente de compras", email=EMAIL_AGENTE, cargo="Agente", area="Compras",
+                       roles=[], activo=False, debe_cambiar_clave=False, notificar_correo=False,
+                       clave_hash=hashear(secrets.token_urlsafe(32))))
     if not db.scalar(select(func.count()).select_from(Proveedor)):
         n = importar_proveedores(db)
         log.info("Proveedores importados del listado: %s", n)

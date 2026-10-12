@@ -1,7 +1,7 @@
 import { useQueryClient } from '@tanstack/react-query'
 import {
   AlertTriangle, BadgeCheck, CheckCircle2, ChevronDown, ChevronRight, CircleSlash, ExternalLink, Info, Loader2,
-  Star, Trash2, TrendingDown, XCircle,
+  Brain, Star, Trash2, TrendingDown, XCircle,
 } from 'lucide-react'
 import { useState } from 'react'
 import { toast } from 'sonner'
@@ -39,7 +39,7 @@ export function ProgresoEstudio({ vista }: { vista: VistaEstudio }) {
             {verBitacora ? <ChevronDown className="size-3.5" /> : <ChevronRight className="size-3.5" />} Ver qué está haciendo
           </button>
           {verBitacora && (
-            <ol className="mt-2 max-h-64 overflow-y-auto rounded-lg bg-slate-900 p-3 font-mono text-[11px] leading-relaxed text-slate-200">
+            <ol className="mt-2 max-h-64 overflow-y-auto rounded-lg bg-black/40 p-3 font-mono text-[11px] leading-relaxed text-slate-700">
               {e.bitacora.map((b, i) => (
                 <li key={i}><span className="text-slate-500">{new Date(b.t).toLocaleTimeString('es-CO')}</span> {b.m}</li>
               ))}
@@ -115,6 +115,12 @@ export function LineaEstudioTarjeta({ linea, n, rid, puedeElegir, puedeCotizar }
             {it.cantidad.toLocaleString('es-CO')} {it.unidad}{it.especificaciones && ` · ${it.especificaciones}`}
             {it.marca_preferida && ` · Marca: ${it.marca_preferida}${it.acepta_equivalentes ? ' o equivalente' : ''}`}
           </p>
+          {it.memoria && (
+            <p className="mt-1.5 inline-flex items-center gap-1.5 rounded-lg bg-violet-50 px-2 py-1 text-xs text-violet-800">
+              <Brain className="size-3.5" /> Se ha comprado en <b>{it.memoria.proveedor_nombre}</b>
+              ({it.memoria.veces === 1 ? '1 compra' : `${it.memoria.veces} compras`}{it.memoria.fecha ? `, la última ${fecha(it.memoria.fecha)}` : ''})
+            </p>
+          )}
         </div>
         <div className="flex flex-wrap items-center gap-2">
           {it.excluido ? <Etiqueta color="rojo">Excluido de la compra</Etiqueta>
@@ -185,7 +191,7 @@ export function LineaEstudioTarjeta({ linea, n, rid, puedeElegir, puedeCotizar }
             <div className="mb-2 flex flex-wrap gap-1">
               {(['validas', 'relacionadas', 'descartadas', 'todas'] as Filtro[]).map((f) => (
                 <button key={f} onClick={() => setFiltro(f)}
-                  className={`rounded-full px-2.5 py-1 text-xs font-medium ${filtro === f ? 'bg-slate-800 text-white' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'}`}>
+                  className={`rounded-full px-2.5 py-1 text-xs font-medium ${filtro === f ? 'pildora-activa' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'}`}>
                   {{ validas: 'Cumplen lo pedido', relacionadas: 'Relacionados / sustitutos', descartadas: 'Descartados', todas: 'Todos' }[f]} ({conteo(f)})
                 </button>
               ))}

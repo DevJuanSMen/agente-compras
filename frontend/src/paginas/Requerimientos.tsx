@@ -15,7 +15,7 @@ export function Requerimientos() {
   const estado = params.get('estado') ?? ''
   const mios = params.get('mios') === '1'
   const navegar = useNavigate()
-  const ve_todo = tiene('verificador', 'compras', 'aprobador', 'tesoreria')
+  const ve_todo = tiene('financiera')
 
   const { data: cat } = useQuery({ queryKey: ['catalogos'], queryFn: () => api<Catalogos>('/catalogos'), staleTime: 300_000 })
   const { data, isLoading } = useQuery({
@@ -34,7 +34,7 @@ export function Requerimientos() {
   return (
     <>
       <EncabezadoPagina titulo="Requerimientos" subtitulo="Solicitudes de compra en el formato de UPARSISTEM"
-        acciones={tiene('solicitante', 'compras') && (
+        acciones={tiene('solicitante', 'financiera') && (
           <Link to="/requerimientos/nuevo"><Boton icono={<Plus className="size-4" />}>Nuevo requerimiento</Boton></Link>
         )} />
       <Tarjeta sinPadding>

@@ -70,6 +70,16 @@ CONFIG_INICIAL: dict = {
         "horas_validez_precio": 24,
         # Tolerancia de cambio de precio entre la orden y la tienda.
         "tolerancia_precio_pct": 0.5,
+        # v2: al terminar el estudio el agente elige y genera las ordenes solo.
+        "autonomo": True,
+        # El proveedor habitual se recomienda salvo que otra opcion verificada
+        # sea mas barata por mas de este porcentaje.
+        "umbral_habitual_pct": 15,
+    },
+    "academico": {
+        "periodo_actual": "2026-2",
+        # Mensaje con que el agente abre la conversacion con el profesor.
+        "saludo": "Hola {profesor} 👋, soy el agente de compras de UPARSISTEM.",
     },
     "impuestos": {
         "iva_pct": 0.0,           # Impto. Cargo por defecto (precios de tienda ya incluyen IVA)

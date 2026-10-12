@@ -1,4 +1,4 @@
-export type Rol = 'solicitante' | 'verificador' | 'compras' | 'aprobador' | 'tesoreria' | 'admin'
+export type Rol = 'solicitante' | 'financiera' | 'admin'
 
 export interface Usuario {
   id: number
@@ -10,6 +10,7 @@ export interface Usuario {
   activo: boolean
   debe_cambiar_clave: boolean
   notificar_correo: boolean
+  whatsapp: string
 }
 
 export interface Fuente {
@@ -31,7 +32,8 @@ export interface Catalogos {
   estados_req: Record<string, string>
   estados_oc: Record<string, string>
   roles: Record<Rol, string>
-  flujo: { verificacion_area: boolean; horas_validez_precio: number; tolerancia_precio_pct: number }
+  flujo: { verificacion_area: boolean; horas_validez_precio: number; tolerancia_precio_pct: number; autonomo: boolean; umbral_habitual_pct: number }
+  academico: { periodo_actual: string; saludo: string }
 }
 
 export interface Item {
@@ -48,6 +50,23 @@ export interface Item {
   imagen: string
   seleccion: Oferta | null
   excluido: boolean
+  memoria: Sugerencia | null
+}
+
+export interface Sugerencia {
+  proveedor_nombre: string
+  proveedor_id: number | null
+  fuente: string
+  url: string
+  precio_unitario: number | null
+  unidad: string
+  fecha: string | null
+  descripcion: string
+  veces: number
+  similitud: number
+  origen: string
+  referencia: string
+  alternativas: string[]
 }
 
 export interface EstudioResumen {
@@ -74,6 +93,9 @@ export interface RequerimientoResumen {
   creado_en: string
   estudio: EstudioResumen | null
   total_ordenes: number
+  origen: 'manual' | 'clase'
+  curso_id: number | null
+  documento: string
 }
 
 export interface Evento {
@@ -123,7 +145,7 @@ export interface Oferta {
   calificacion: number | null
   resenas: number | null
   notas: string[]
-  metodo: 'manual' | 'api_tienda' | 'marcado_estructurado' | 'navegador' | 'buscador'
+  metodo: 'manual' | 'api_tienda' | 'marcado_estructurado' | 'navegador' | 'buscador' | 'historico'
   capturado_en: string
   verificacion: Verificacion | null
   relevancia: 'exacto' | 'equivalente' | 'relacionado' | 'descartado' | 'sin_clasificar'
@@ -305,4 +327,144 @@ export interface Notificacion {
   tipo: string
   leida: boolean
   creada_en: string
+}
+
+// --- v2: clases, conversacion y memoria -------------------------------------
+export interface Material {
+  id: number | null
+  orden?: number
+  descripcion: string
+  especificaciones: string
+  unidad: string
+  por_estudiante: number
+  proporcion?: number
+  ultima_cantidad?: number | null
+  ultimos_estudiantes?: number | null
+  actividad: string
+  activo: boolean
+  guia_id?: number | null
+}
+
+export interface LineaPropuesta {
+  material_id: number | null
+  descripcion: string
+  especificaciones?: string
+  unidad: string
+  por_estudiante: number
+  cantidad: number
+  ajustado: boolean
+  aprendido?: boolean
+  nuevo?: boolean
+}
+
+export interface Mensaje {
+  id: number
+  autor: 'agente' | 'profesor' | 'sistema'
+  texto: string
+  canal: string
+  datos: { tipo?: string; propuesta?: LineaPropuesta[]; cambios?: string[]; requerimiento_id?: number; consecutivo?: string }
+  creado_en: string
+}
+
+export interface Curso {
+  id: number
+  clase_id: number
+  clase: string
+  programa: string
+  periodo: string
+  estudiantes: number
+  estado: 'preparando' | 'conversando' | 'confirmado' | 'en_compra' | 'cancelado'
+  estado_texto: string
+  propuesta: LineaPropuesta[]
+  requerimiento_id: number | null
+  canal: string
+  profesor: string | null
+  creado_en: string
+  actualizado_en: string | null
+  ultimo_mensaje: Mensaje | null
+  mensajes?: Mensaje[]
+}
+
+export interface ClaseResumen {
+  id: number
+  nombre: string
+  programa: string
+  codigo_q10: string
+  activa: boolean
+  profesor_id: number | null
+  profesor: string | null
+  n_materiales: number
+  n_guias: number
+  curso_actual: Curso | null
+  semestres: number
+}
+
+export interface Guia {
+  id: number
+  nombre: string
+  archivo: string
+  origen: string
+  resumen: string
+  creado_en: string
+}
+
+export interface Clase extends ClaseResumen {
+  notas: string
+  guias: Guia[]
+  materiales: Material[]
+  cursos: Curso[]
+}
+
+export interface InformeGuia {
+  guia_id: number
+  nuevos: number
+  actualizados: number
+  herramientas: string[]
+  sin_cantidad: string[]
+  resumen: string
+  estudiantes_referencia: number | null
+}
+
+export interface FilaMemoria {
+  id: number
+  descripcion: string
+  proveedor_nombre: string
+  proveedor_id: number | null
+  fuente: string
+  url: string
+  precio_unitario: number | null
+  unidad: string
+  cantidad: number | null
+  fecha: string | null
+  programa: string
+  origen: 'historico' | 'compra' | 'manual'
+  referencia: string
+  clase_id: number | null
+}
+
+export interface ParadaRuta {
+  orden_id: number
+  orden: string
+  estado: string
+  aprobada: boolean
+  proveedor: string
+  nit: string
+  tipo: 'en_linea' | 'presencial'
+  direccion: string
+  ciudad: string
+  telefono: string
+  email: string
+  sitio: string
+  total_bruto: number
+  total_pagar: number
+  lineas: { descripcion: string; producto: string; cantidad: number; unidades_paquete: number; precio: number; total: number; url: string; imagen: string; metodo: string; verificado: string | null }[]
+}
+
+export interface Ruta {
+  requerimiento: string
+  destino: string
+  paradas: ParadaRuta[]
+  total: number
+  listo: boolean
+  texto: string
 }

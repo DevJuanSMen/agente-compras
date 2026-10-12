@@ -118,7 +118,7 @@ export function DetalleOrden() {
                   </thead>
                   <tbody>
                     {o.lineas.map((l, n) => (
-                      <tr key={l.id} className="odd:bg-white even:bg-slate-50">
+                      <tr key={l.id} className="odd:bg-slate-50 even:bg-slate-50">
                         <td className="border border-slate-200 px-2 py-1 text-center">{n + 1}</td>
                         <td className="border border-slate-200 px-2 py-1">{l.descripcion}</td>
                         <td className="border border-slate-200 px-2 py-1 text-right">{n2(l.cantidad)}</td>

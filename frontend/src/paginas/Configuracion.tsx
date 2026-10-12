@@ -8,7 +8,8 @@ import type { Catalogos } from '../tipos'
 
 type Config = {
   empresa: Record<string, string>
-  flujo: { verificacion_area: boolean; horas_validez_precio: number; tolerancia_precio_pct: number }
+  flujo: { verificacion_area: boolean; horas_validez_precio: number; tolerancia_precio_pct: number; autonomo: boolean; umbral_habitual_pct: number }
+  academico: { periodo_actual: string; saludo: string }
   impuestos: { iva_pct: number; retefuente_pct: number; reteica_x_mil: number; base_minima_retencion: number }
   consecutivos: Record<string, string | number>
   estudio: { fuentes_por_defecto: string[]; auto_fuentes: boolean; peso_precio: number; verificar_top: number; usar_navegador: boolean }
@@ -55,14 +56,18 @@ export function Configuracion() {
         </Tarjeta>
       )}
       <div className="grid gap-5 lg:grid-cols-2">
-        <Tarjeta titulo="Flujo de aprobación">
+        <Tarjeta titulo="Autonomía del agente">
           <label className="flex items-start gap-2 text-sm">
-            <input type="checkbox" className="mt-0.5 size-4 accent-marca-600" checked={c.flujo.verificacion_area}
-              onChange={(e) => set('flujo', { ...c.flujo, verificacion_area: e.target.checked })} />
-            <span><b>Exigir verificación del área</b> antes del estudio de mercado (paso "Verificación y aprobación de la solicitud" del flujograma).
-              Si está apagado, el requerimiento entra directo al agente al enviarlo.</span>
+            <input type="checkbox" className="mt-0.5 size-4 accent-[#8dc63f]" checked={c.flujo.autonomo}
+              onChange={(e) => set('flujo', { ...c.flujo, autonomo: e.target.checked })} />
+            <span><b>Generar las órdenes solo</b> al terminar de cotizar, con la opción recomendada de cada ítem. Financiera solo aprueba.
+              Si está apagado, financiera elige las opciones y genera las órdenes.</span>
           </label>
           <div className="mt-3 grid gap-3 sm:grid-cols-2">
+            <Campo etiqueta="Preferir al proveedor habitual salvo que otro sea más barato por más de (%)"
+              ayuda="Ej. 15: si el habitual cuesta 15 % más que la mejor opción verificada, el agente cambia de proveedor">
+              <input type="number" className="entrada" value={c.flujo.umbral_habitual_pct} onChange={(e) => set('flujo', { ...c.flujo, umbral_habitual_pct: Number(e.target.value) })} />
+            </Campo>
             <Campo etiqueta="Validez de un precio verificado (horas)" ayuda="Al aprobar el pago, si el precio es más viejo se re-verifica en la tienda">
               <input type="number" className="entrada" value={c.flujo.horas_validez_precio} onChange={(e) => set('flujo', { ...c.flujo, horas_validez_precio: Number(e.target.value) })} />
             </Campo>
@@ -71,6 +76,18 @@ export function Configuracion() {
             </Campo>
           </div>
           {pie('flujo')}
+        </Tarjeta>
+
+        <Tarjeta titulo="Periodo académico y conversación">
+          <div className="grid gap-3">
+            <Campo etiqueta="Periodo actual" ayuda="Con este periodo se abren los semestres de cada clase">
+              <input className="entrada" value={c.academico.periodo_actual} onChange={(e) => set('academico', { ...c.academico, periodo_actual: e.target.value })} />
+            </Campo>
+            <Campo etiqueta="Saludo del agente al profesor" ayuda="{profesor} se reemplaza por el nombre">
+              <input className="entrada" value={c.academico.saludo} onChange={(e) => set('academico', { ...c.academico, saludo: e.target.value })} />
+            </Campo>
+          </div>
+          {pie('academico')}
         </Tarjeta>
 
         <Tarjeta titulo="Impuestos por defecto de la orden">
@@ -102,7 +119,7 @@ export function Configuracion() {
               {cat?.fuentes.filter((f) => f.tipo !== 'web').map((f) => {
                 const on = c.estudio.fuentes_por_defecto.includes(f.clave)
                 return <button key={f.clave} onClick={() => set('estudio', { ...c.estudio, fuentes_por_defecto: on ? c.estudio.fuentes_por_defecto.filter((x) => x !== f.clave) : [...c.estudio.fuentes_por_defecto, f.clave] })}
-                  className={`rounded-full px-2.5 py-1 text-xs ${on ? 'bg-marca-600 text-white' : 'bg-slate-100 text-slate-700'}`}>{f.nombre}</button>
+                  className={`rounded-full px-2.5 py-1 text-xs ${on ? 'pildora-activa' : 'bg-slate-100 text-slate-700'}`}>{f.nombre}</button>
               })}
             </div>
           </div>

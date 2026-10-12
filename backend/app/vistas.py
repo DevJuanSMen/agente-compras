@@ -15,11 +15,11 @@ def usuario_dict(u: Usuario | None) -> dict | None:
         return None
     return {"id": u.id, "nombre": u.nombre, "email": u.email, "cargo": u.cargo, "area": u.area,
             "roles": u.roles or [], "activo": u.activo, "debe_cambiar_clave": u.debe_cambiar_clave,
-            "notificar_correo": u.notificar_correo}
+            "notificar_correo": u.notificar_correo, "whatsapp": u.whatsapp}
 
 
 def puede_ver(u: Usuario, req: Requerimiento) -> bool:
-    return req.solicitante_id == u.id or u.tiene("verificador", "compras", "aprobador", "tesoreria")
+    return req.solicitante_id == u.id or u.tiene("financiera")
 
 
 def acciones_req(u: Usuario, req: Requerimiento) -> list[str]:
@@ -27,13 +27,11 @@ def acciones_req(u: Usuario, req: Requerimiento) -> list[str]:
     dueno = req.solicitante_id == u.id or u.tiene("admin")
     if req.estado in ("borrador", "rechazado") and dueno:
         a += ["editar", "enviar"]
-    if req.estado == "pendiente_verificacion" and u.tiene("verificador"):
-        a += ["verificar"]
-    if u.tiene("compras"):
+    if u.tiene("financiera"):
         if req.estado == "estudio_listo":
             a += ["seleccionar", "reestudiar", "cotizacion_manual", "generar_ordenes"]
-        if req.estado in ("en_aprobacion",):
-            a += ["cotizacion_manual"]
+        if req.estado == "en_aprobacion":
+            a += ["reabrir"]
         if req.estado not in ("cerrado", "cancelado"):
             a += ["cancelar"]
     elif dueno and req.estado in ("borrador", "pendiente_verificacion", "rechazado", "en_estudio", "estudio_listo"):
@@ -52,6 +50,7 @@ def req_resumen(req: Requerimiento) -> dict:
         "fecha_solicitud": req.fecha_solicitud.isoformat(),
         "fecha_requerida": req.fecha_requerida.isoformat() if req.fecha_requerida else None,
         "n_items": len(req.items), "creado_en": req.creado_en.isoformat(),
+        "origen": req.origen, "curso_id": req.curso_id, "documento": req.documento,
         "actualizado_en": req.actualizado_en.isoformat() if req.actualizado_en else None,
         "estudio": {"estado": estudio.estado, "progreso": estudio.progreso, "paso": estudio.paso,
                     "version": estudio.version} if estudio else None,
@@ -64,7 +63,7 @@ def item_dict(i) -> dict:
             "descripcion": i.descripcion, "especificaciones": i.especificaciones,
             "marca_preferida": i.marca_preferida, "acepta_equivalentes": i.acepta_equivalentes,
             "observaciones": i.observaciones, "imagen": i.imagen, "seleccion": i.seleccion,
-            "excluido": i.excluido}
+            "excluido": i.excluido, "memoria": i.memoria}
 
 
 def eventos(db: Session, entidad: str, entidad_id: int) -> list[dict]:
@@ -146,16 +145,13 @@ def oc_resumen(o: OrdenCompra) -> dict:
 
 def acciones_oc(u: Usuario, o: OrdenCompra) -> list[str]:
     a = []
-    if o.estado == "pendiente_aprobacion":
-        if u.tiene("aprobador"):
-            a += ["aprobar", "rechazar", "reverificar"]
-        if u.tiene("compras"):
-            a += ["editar", "anular", "reverificar"]
-    if o.estado == "aprobada" and u.tiene("tesoreria"):
+    if o.estado == "pendiente_aprobacion" and u.tiene("financiera"):
+        a += ["aprobar", "rechazar", "reverificar", "editar", "anular"]
+    if o.estado == "aprobada" and u.tiene("financiera"):
         a += ["pagar"]
-    if o.estado in ("aprobada", "pagada", "devolucion") and u.tiene("tesoreria", "compras"):
+    if o.estado in ("aprobada", "pagada", "devolucion") and u.tiene("financiera"):
         a += ["recibir"]
-    if o.estado == "aprobada" and u.tiene("aprobador", "compras"):
+    if o.estado == "aprobada" and u.tiene("financiera"):
         a += ["anular"]
     return sorted(set(a))
 

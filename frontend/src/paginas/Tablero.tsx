@@ -1,141 +1,171 @@
 import { useQuery } from '@tanstack/react-query'
-import { Activity, ClipboardList, Loader2, PiggyBank, Plus, ShoppingCart, Timer } from 'lucide-react'
+import {
+  ArrowRight, BookOpenCheck, Brain, CircleDollarSign, ClipboardList, Loader2, MessageCircle, PiggyBank, Plus,
+  ShoppingCart, Sparkles,
+} from 'lucide-react'
 import type { ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import { api } from '../api'
 import { useSesion } from '../auth'
-import { BarraProgreso, Boton, Cargando, EncabezadoPagina, Insignia, Tarjeta, Vacio } from '../componentes/ui'
-import type { OrdenResumen, RequerimientoResumen } from '../tipos'
-import { duracion, hace, pesos, TEXTO_ACCION } from '../util'
+import { BarraProgreso, Boton, Cargando, Cifra, EncabezadoPagina, Insignia, Tarjeta, Vacio } from '../componentes/ui'
+import type { Curso, OrdenResumen, RequerimientoResumen } from '../tipos'
+import { TEXTO_ACCION, hace, pesos } from '../util'
 
+interface Tarea { clave: string; titulo: string; tipo: 'req' | 'oc' | 'curso'; elementos: (RequerimientoResumen | OrdenResumen | Curso)[]; total: number }
 interface DatosTablero {
-  por_estado: Record<string, number>
-  total_requerimientos: number
-  tareas: { titulo: string; tipo: 'req' | 'oc'; elementos: (RequerimientoResumen | OrdenResumen)[]; total: number }[]
-  comprometido_mes: number
-  ordenes_mes: number
-  duracion_media_estudio_s: number | null
-  ahorro_estimado: number
+  kpis: {
+    por_aprobar: number; por_aprobar_valor: number; comprometido_mes: number; ordenes_mes: number; conversaciones: number
+    cotizando: number; ahorro_estimado: number; items_cotizados: number; por_memoria: number
+    duracion_media_estudio_s: number | null; memoria: number; clases: number
+  }
+  periodo: string
+  tareas: Tarea[]
   en_estudio: RequerimientoResumen[]
   actividad: { accion: string; detalle: string; fecha: string; usuario: string; entidad: string; entidad_id: number }[]
 }
 
+function saludo() {
+  const h = new Date().getHours()
+  return h < 12 ? 'Buenos días' : h < 19 ? 'Buenas tardes' : 'Buenas noches'
+}
+
+const ICONO_TAREA: Record<string, ReactNode> = {
+  aprobar: <CircleDollarSign className="size-4" />, ayuda: <Sparkles className="size-4" />, pagar: <ShoppingCart className="size-4" />,
+  recibir: <ShoppingCart className="size-4" />, conversar: <MessageCircle className="size-4" />, borradores: <ClipboardList className="size-4" />,
+}
+
 export function Tablero() {
   const { usuario, tiene } = useSesion()
-  const { data, isLoading } = useQuery({
-    queryKey: ['tablero'], queryFn: () => api<DatosTablero>('/tablero'), refetchInterval: 20_000,
-  })
-  if (isLoading || !data) return <Cargando />
-  const primerNombre = usuario?.nombre.split(' ')[0]
+  const { data } = useQuery({ queryKey: ['tablero'], queryFn: () => api<DatosTablero>('/tablero'), refetchInterval: 8000 })
+  if (!data) return <Cargando />
+  const k = data.kpis
+  const financiera = tiene('financiera')
 
   return (
     <>
-      <EncabezadoPagina titulo={`Hola, ${primerNombre}`} subtitulo="Esto es lo que necesita su atención hoy"
-        acciones={tiene('solicitante', 'compras') && (
+      <EncabezadoPagina
+        antetitulo={`Periodo ${data.periodo}`}
+        titulo={<>{saludo()}, <span className="degradado">{usuario?.nombre.split(' ')[0]}</span></>}
+        subtitulo={financiera
+          ? 'El agente lee las guías, conversa con los profesores, cotiza y arma las órdenes. A usted le toca aprobar.'
+          : 'Pídale al agente lo que necesite comprar, o revise lo que propone para sus clases.'}
+        acciones={<>
+          {financiera && <Link to="/clases?nueva=1"><Boton variante="secundario" icono={<BookOpenCheck className="size-4" />}>Clase desde guía</Boton></Link>}
           <Link to="/requerimientos/nuevo"><Boton icono={<Plus className="size-4" />}>Nuevo requerimiento</Boton></Link>
-        )} />
+        </>}
+      />
 
-      <div className="mb-5 grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <Indicador icono={<ClipboardList />} titulo="Requerimientos" valor={String(data.total_requerimientos)}
-          detalle={`${data.por_estado.en_estudio ?? 0} en estudio · ${data.por_estado.estudio_listo ?? 0} por revisar`} />
-        <Indicador icono={<ShoppingCart />} titulo="Comprometido este mes" valor={pesos(data.comprometido_mes)}
-          detalle={`${data.ordenes_mes} orden(es) aprobada(s)`} />
-        <Indicador icono={<PiggyBank />} titulo="Ahorro estimado" valor={pesos(data.ahorro_estimado)}
-          detalle="Recomendado vs. mediana del mercado" />
-        <Indicador icono={<Timer />} titulo="Tiempo medio de estudio" valor={duracion(data.duracion_media_estudio_s)}
-          detalle="Últimos 30 estudios" />
+      <AgenteTrabajando lista={data.en_estudio} />
+
+      <div className="mt-5 grid grid-cols-2 gap-3 lg:grid-cols-4">
+        {financiera ? (
+          <Cifra acento etiqueta="Por aprobar" icono={<CircleDollarSign className="size-4" />}
+                 valor={pesos(k.por_aprobar_valor)} detalle={`${k.por_aprobar} orden(es) esperando su visto bueno`} />
+        ) : (
+          <Cifra acento etiqueta="Cotizando ahora" icono={<Loader2 className="size-4" />} valor={k.cotizando} detalle="requerimientos" />
+        )}
+        <Cifra etiqueta="Conversaciones abiertas" icono={<MessageCircle className="size-4" />} valor={k.conversaciones}
+               detalle="esperando respuesta del profesor" />
+        <Cifra etiqueta="Ahorro estimado" icono={<PiggyBank className="size-4" />} valor={pesos(k.ahorro_estimado)}
+               detalle="frente a la mediana del mercado" />
+        <Cifra etiqueta="Memoria del agente" icono={<Brain className="size-4" />} valor={k.memoria.toLocaleString('es-CO')}
+               detalle={`compras recordadas · ${k.por_memoria} ítems resueltos con ella`} />
       </div>
 
-      {data.en_estudio.length > 0 && (
-        <Tarjeta titulo={<span className="flex items-center gap-2"><Loader2 className="size-4 animate-spin text-marca-600" /> El agente está cotizando</span>} className="mb-5">
-          <ul className="space-y-3">
-            {data.en_estudio.map((r) => (
-              <li key={r.id}>
-                <Link to={`/requerimientos/${r.id}`} className="block rounded-lg p-2 hover:bg-slate-50">
-                  <div className="mb-1 flex justify-between text-sm">
-                    <span className="font-medium">{r.consecutivo} · {r.destino}</span>
-                    <span className="text-slate-500">{Math.round(r.estudio?.progreso ?? 0)}%</span>
-                  </div>
-                  <BarraProgreso valor={r.estudio?.progreso ?? 0} />
-                  <p className="latido mt-1 truncate text-xs text-slate-500">{r.estudio?.paso}</p>
-                </Link>
-              </li>
-            ))}
-          </ul>
-        </Tarjeta>
-      )}
-
-      <div className="grid gap-5 lg:grid-cols-3">
-        <div className="space-y-5 lg:col-span-2">
+      <div className="mt-5 grid gap-5 lg:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)]">
+        <div className="min-w-0 space-y-5">
           {data.tareas.length === 0 && (
-            <Tarjeta><Vacio titulo="No tiene tareas pendientes" icono={<Activity className="size-10" />}>
-              Cuando haya requerimientos, estudios u órdenes que requieran su acción aparecerán aquí.
-            </Vacio></Tarjeta>
+            <Tarjeta><Vacio icono={<Sparkles className="size-6" />} titulo="Todo al día">No hay nada esperando por usted.</Vacio></Tarjeta>
           )}
           {data.tareas.map((t) => (
-            <Tarjeta key={t.titulo} titulo={`${t.titulo} (${t.total})`} sinPadding
-              acciones={<Link className="text-xs text-marca-700 hover:underline" to={t.tipo === 'oc' ? '/ordenes' : '/requerimientos'}>Ver todo</Link>}>
+            <Tarjeta key={t.clave} icono={ICONO_TAREA[t.clave]} titulo={<>{t.titulo} <span className="ml-1 rounded-full bg-slate-100 px-2 py-0.5 text-xs text-slate-600">{t.total}</span></>} sinPadding>
               <ul className="divide-y divide-slate-100">
-                {t.elementos.map((e) => t.tipo === 'req' ? <FilaReq key={e.id} r={e as RequerimientoResumen} /> : <FilaOc key={e.id} o={e as OrdenResumen} />)}
+                {t.elementos.map((e) => <FilaTarea key={`${t.tipo}${e.id}`} tipo={t.tipo} e={e} />)}
               </ul>
             </Tarjeta>
           ))}
         </div>
-        <Tarjeta titulo="Actividad reciente">
-          <ol className="space-y-3">
-            {data.actividad.map((a, i) => (
-              <li key={i} className="text-sm">
-                <Link to={a.entidad === 'orden' ? `/ordenes/${a.entidad_id}` : `/requerimientos/${a.entidad_id}`} className="hover:underline">
-                  <span className="font-medium">{a.usuario}</span> · {TEXTO_ACCION[a.accion] ?? a.accion}
-                </Link>
-                {a.detalle && <p className="truncate text-xs text-slate-500">{a.detalle}</p>}
-                <p className="text-[11px] text-slate-400">{hace(a.fecha)}</p>
-              </li>
-            ))}
-            {!data.actividad.length && <li className="text-sm text-slate-500">Sin actividad todavía</li>}
-          </ol>
+        <Tarjeta titulo="Lo que ha hecho el agente" icono={<Sparkles className="size-4" />}>
+          {data.actividad.length === 0 ? <p className="text-sm text-slate-500">Aún no hay actividad.</p> : (
+            <ol className="relative space-y-4 border-l border-slate-200 pl-5">
+              {data.actividad.map((a, i) => (
+                <li key={i} className="relative">
+                  <span className={`absolute -left-[25px] top-1 size-2.5 rounded-full ring-4 ring-fondo ${a.usuario === 'Agente' || a.usuario === 'Agente de compras' ? 'bg-marca-500 shadow-[0_0_8px_#8dc63f]' : 'bg-slate-400'}`} />
+                  <p className="text-sm text-slate-800">{TEXTO_ACCION[a.accion] ?? a.accion.replace(/_/g, ' ')}</p>
+                  {a.detalle && <p className="line-clamp-2 text-xs text-slate-500">{a.detalle}</p>}
+                  <p className="mt-0.5 text-[11px] text-slate-400">{a.usuario} · {hace(a.fecha)}</p>
+                </li>
+              ))}
+            </ol>
+          )}
         </Tarjeta>
       </div>
     </>
   )
 }
 
-function Indicador({ icono, titulo, valor, detalle }: { icono: ReactNode; titulo: string; valor: string; detalle: string }) {
+function AgenteTrabajando({ lista }: { lista: RequerimientoResumen[] }) {
+  if (!lista.length) return null
   return (
-    <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs">
-      <div className="flex items-center gap-2 text-xs font-medium text-slate-500">
-        <span className="text-marca-600 [&>svg]:size-4">{icono}</span>{titulo}
+    <div className="vidrio borde-degradado relative overflow-hidden p-5">
+      <div className="brillo-carga absolute inset-0 opacity-60" />
+      <div className="relative">
+        <p className="flex items-center gap-2 text-sm font-semibold text-slate-900">
+          <span className="relative grid size-7 place-items-center rounded-full bg-marca-100"><Loader2 className="size-4 animate-spin text-marca-500" /></span>
+          El agente está cotizando en las tiendas
+        </p>
+        <div className="mt-4 grid gap-4 md:grid-cols-2">
+          {lista.map((r) => (
+            <Link key={r.id} to={`/requerimientos/${r.id}`} className="block rounded-xl border border-slate-100 bg-black/20 p-3 transition hover:border-marca-200">
+              <div className="flex items-center justify-between gap-2 text-sm">
+                <span className="truncate font-medium text-slate-900">{r.consecutivo} · {r.destino}</span>
+                <span className="titulo text-marca-600">{Math.round(r.estudio?.progreso ?? 0)}%</span>
+              </div>
+              <div className="mt-2"><BarraProgreso valor={r.estudio?.progreso ?? 0} /></div>
+              <p className="mt-1.5 truncate text-xs text-slate-500">{r.estudio?.paso}</p>
+            </Link>
+          ))}
+        </div>
       </div>
-      <div className="mt-1 truncate text-xl font-semibold text-slate-900">{valor}</div>
-      <div className="truncate text-xs text-slate-500">{detalle}</div>
     </div>
   )
 }
 
-function FilaReq({ r }: { r: RequerimientoResumen }) {
-  return (
-    <li>
-      <Link to={`/requerimientos/${r.id}`} className="flex items-center justify-between gap-3 px-4 py-3 hover:bg-slate-50">
-        <div className="min-w-0">
-          <p className="truncate text-sm font-medium">{r.consecutivo} · {r.destino}</p>
-          <p className="truncate text-xs text-slate-500">{r.nombre_cargo} · {r.n_items} ítem(s) · {hace(r.creado_en)}</p>
+function FilaTarea({ tipo, e }: { tipo: Tarea['tipo']; e: RequerimientoResumen | OrdenResumen | Curso }) {
+  if (tipo === 'oc') {
+    const o = e as OrdenResumen
+    return (
+      <li><Link to={`/ordenes/${o.id}`} className="flex items-center gap-3 px-5 py-3 transition hover:bg-slate-50">
+        <div className="min-w-0 flex-1">
+          <p className="truncate text-sm font-medium text-slate-900">{o.numero} · {o.proveedor_nombre}</p>
+          <p className="text-xs text-slate-500">{o.requerimiento} · {o.n_lineas} línea(s) · {hace(o.creada_en)}</p>
         </div>
-        <Insignia estado={r.estado} texto={r.estado_texto} />
-      </Link>
-    </li>
-  )
-}
-
-function FilaOc({ o }: { o: OrdenResumen }) {
-  return (
-    <li>
-      <Link to={`/ordenes/${o.id}`} className="flex items-center justify-between gap-3 px-4 py-3 hover:bg-slate-50">
-        <div className="min-w-0">
-          <p className="truncate text-sm font-medium">{o.numero} · {o.proveedor_nombre}</p>
-          <p className="truncate text-xs text-slate-500">{o.requerimiento} · {o.n_lineas} línea(s)</p>
+        <span className="titulo text-sm font-semibold text-slate-950">{pesos(o.total_pagar)}</span>
+        <ArrowRight className="size-4 text-slate-400" />
+      </Link></li>
+    )
+  }
+  if (tipo === 'curso') {
+    const c = e as Curso
+    return (
+      <li><Link to={`/clases/${c.clase_id}?curso=${c.id}`} className="flex items-center gap-3 px-5 py-3 transition hover:bg-slate-50">
+        <span className="grid size-9 shrink-0 place-items-center rounded-full bg-[#1f5c3a] text-white"><MessageCircle className="size-4" /></span>
+        <div className="min-w-0 flex-1">
+          <p className="truncate text-sm font-medium text-slate-900">{c.clase} · {c.estudiantes} estudiantes</p>
+          <p className="truncate text-xs text-slate-500">{c.ultimo_mensaje?.texto.replace(/\*/g, '').slice(0, 90)}</p>
         </div>
-        <span className="text-sm font-semibold">{pesos(o.total_pagar)}</span>
-      </Link>
-    </li>
+        <span className="text-[11px] text-slate-400">{hace(c.actualizado_en)}</span>
+      </Link></li>
+    )
+  }
+  const r = e as RequerimientoResumen
+  return (
+    <li><Link to={`/requerimientos/${r.id}`} className="flex items-center gap-3 px-5 py-3 transition hover:bg-slate-50">
+      <div className="min-w-0 flex-1">
+        <p className="truncate text-sm font-medium text-slate-900">{r.consecutivo} · {r.destino}</p>
+        <p className="text-xs text-slate-500">{r.n_items} ítem(s) · {r.solicitante}</p>
+      </div>
+      <Insignia estado={r.estado} texto={r.estado_texto} />
+    </Link></li>
   )
 }

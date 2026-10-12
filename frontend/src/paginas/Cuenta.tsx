@@ -5,6 +5,7 @@ import { api } from '../api'
 import { useSesion } from '../auth'
 import { Aviso, Boton, Campo, EncabezadoPagina, Tarjeta } from '../componentes/ui'
 import { NOMBRE_ROL } from '../util'
+import { FondoVivo } from '../componentes/Layout'
 
 export function Cuenta({ obligatoria = false }: { obligatoria?: boolean }) {
   const { usuario, refrescar, salir } = useSesion()
@@ -51,9 +52,10 @@ export function Cuenta({ obligatoria = false }: { obligatoria?: boolean }) {
 
   if (obligatoria) {
     return (
-      <div className="flex min-h-full items-center justify-center bg-slate-50 p-4">
-        <div className="w-full max-w-sm rounded-xl border border-slate-200 bg-white p-6 shadow-sm">
-          <h1 className="text-lg font-semibold">Bienvenido, {usuario?.nombre}</h1>
+      <div className="flex min-h-screen items-center justify-center p-4">
+        <FondoVivo />
+        <div className="vidrio borde-degradado w-full max-w-sm p-7">
+          <h1 className="text-xl font-semibold text-slate-950">Bienvenido, {usuario?.nombre}</h1>
           <p className="mb-4 mt-1 text-sm text-slate-500">Por seguridad, cambie la clave inicial antes de continuar.</p>
           {formulario}
           <button onClick={salir} className="mt-4 text-xs text-slate-500 hover:underline">Cerrar sesión</button>

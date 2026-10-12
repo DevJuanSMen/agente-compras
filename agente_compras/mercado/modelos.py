@@ -14,6 +14,7 @@ Metodo = Literal[
     "marcado_estructurado",  # schema.org / JSON-LD / microdatos de la pagina
     "navegador",             # pagina renderizada con navegador real
     "buscador",              # solo el extracto del buscador: NO verificable
+    "historico",             # proveedor habitual sin tienda en linea: precio de la ultima compra
 ]
 
 Relevancia = Literal["exacto", "equivalente", "relacionado", "descartado", "sin_clasificar"]

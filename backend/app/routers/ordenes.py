@@ -19,7 +19,7 @@ from .requerimientos import EXT_DOC, _archivo, _usuario_descarga, guardar_archiv
 
 router = APIRouter(prefix="/api", tags=["ordenes"])
 
-ROLES_OC = ("compras", "aprobador", "tesoreria")
+ROLES_OC = ("financiera",)
 
 
 def _oc(db: Session, u: Usuario, oid: int) -> OrdenCompra:
@@ -66,7 +66,7 @@ class EdicionOrden(BaseModel):
 
 
 @router.put("/ordenes/{oid}")
-def editar(oid: int, datos: EdicionOrden, u: Usuario = Depends(requiere("compras")),
+def editar(oid: int, datos: EdicionOrden, u: Usuario = Depends(requiere("financiera")),
            db: Session = Depends(obtener_sesion)):
     """Compras ajusta proveedor, retenciones y descuentos antes de la aprobacion.
     El precio unitario NO se edita a mano: sale de la tienda verificada."""
@@ -102,7 +102,7 @@ def editar(oid: int, datos: EdicionOrden, u: Usuario = Depends(requiere("compras
 
 
 @router.post("/ordenes/{oid}/reverificar")
-def reverificar(oid: int, u: Usuario = Depends(requiere("compras", "aprobador")), db: Session = Depends(obtener_sesion)):
+def reverificar(oid: int, u: Usuario = Depends(requiere("financiera")), db: Session = Depends(obtener_sesion)):
     o = _oc(db, u, oid)
     r = flujo.reverificar_orden(db, o, u)
     db.commit()
@@ -110,7 +110,7 @@ def reverificar(oid: int, u: Usuario = Depends(requiere("compras", "aprobador"))
 
 
 @router.post("/ordenes/{oid}/aprobar")
-def aprobar(oid: int, u: Usuario = Depends(requiere("aprobador")), db: Session = Depends(obtener_sesion)):
+def aprobar(oid: int, u: Usuario = Depends(requiere("financiera")), db: Session = Depends(obtener_sesion)):
     o = _oc(db, u, oid)
     f = flujo.aprobar_orden(db, o, u)
     db.commit()
@@ -122,7 +122,7 @@ class Motivo(BaseModel):
 
 
 @router.post("/ordenes/{oid}/rechazar")
-def rechazar(oid: int, datos: Motivo, u: Usuario = Depends(requiere("aprobador")), db: Session = Depends(obtener_sesion)):
+def rechazar(oid: int, datos: Motivo, u: Usuario = Depends(requiere("financiera")), db: Session = Depends(obtener_sesion)):
     o = _oc(db, u, oid)
     flujo.rechazar_orden(db, o, u, datos.motivo)
     db.commit()
@@ -130,7 +130,7 @@ def rechazar(oid: int, datos: Motivo, u: Usuario = Depends(requiere("aprobador")
 
 
 @router.post("/ordenes/{oid}/anular")
-def anular(oid: int, datos: Motivo, u: Usuario = Depends(requiere("compras", "aprobador")),
+def anular(oid: int, datos: Motivo, u: Usuario = Depends(requiere("financiera")),
            db: Session = Depends(obtener_sesion)):
     o = _oc(db, u, oid)
     if not datos.motivo.strip():
@@ -142,7 +142,7 @@ def anular(oid: int, datos: Motivo, u: Usuario = Depends(requiere("compras", "ap
 
 @router.post("/ordenes/{oid}/pago")
 def pagar(oid: int, referencia: str = Form(..., min_length=2), soporte: Optional[UploadFile] = File(None),
-          u: Usuario = Depends(requiere("tesoreria")), db: Session = Depends(obtener_sesion)):
+          u: Usuario = Depends(requiere("financiera")), db: Session = Depends(obtener_sesion)):
     o = _oc(db, u, oid)
     ruta = guardar_archivo(soporte, f"oc{o.id}", EXT_DOC) if soporte and soporte.filename else ""
     flujo.registrar_pago(db, o, u, referencia, ruta)
@@ -156,7 +156,7 @@ class Recepcion(BaseModel):
 
 
 @router.post("/ordenes/{oid}/recepcion")
-def recepcion(oid: int, datos: Recepcion, u: Usuario = Depends(requiere("tesoreria", "compras")),
+def recepcion(oid: int, datos: Recepcion, u: Usuario = Depends(requiere("financiera")),
               db: Session = Depends(obtener_sesion)):
     o = _oc(db, u, oid)
     if not datos.cumple and not datos.notas.strip():
@@ -181,7 +181,7 @@ def facturas(u: Usuario = Depends(requiere(*ROLES_OC)), db: Session = Depends(ob
 
 @router.post("/facturas/{fid}")
 def actualizar_factura(fid: int, numero_proveedor: str = Form(""), archivo: Optional[UploadFile] = File(None),
-                       u: Usuario = Depends(requiere("tesoreria", "compras")), db: Session = Depends(obtener_sesion)):
+                       u: Usuario = Depends(requiere("financiera")), db: Session = Depends(obtener_sesion)):
     """Asocia la factura electronica real del proveedor (numero y archivo)."""
     f = db.get(Factura, fid)
     if not f:

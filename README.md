@@ -1,17 +1,56 @@
-# Agente de Compras UPARSISTEM — v1.0
+# Agente de Compras UPARSISTEM — v2
 
-Sistema de compras multiusuario: el solicitante diligencia el **requerimiento** (formato UPARSISTEM),
-el agente hace el **estudio de mercado** en segundo plano y avisa, compras revisa y genera las
-**órdenes de compra** (formato UPARSISTEM), el aprobador financiero aprueba el pago y se genera la
-**factura**; tesorería registra pago y recepción.
+Agente **autónomo** de compras. Lee las guías de cada clase, calcula los materiales por estudiante,
+**conversa con el profesor** para confirmarlos, sabe **dónde se compra cada cosa** (memoria de compras
+anteriores), cotiza en la web con esa referencia, genera las **órdenes de compra** y arma la **ruta de compra**
+("vaya a este sitio por esto y a este otro por aquello"). Las personas solo piden y aprueban.
 
 ```
-Solicitante ──► [Verificador de área, opcional] ──► Agente: estudio de mercado ──► aviso
-     ▲                                                                              │
-     │ notificaciones                              Compras: elige / re-cotiza / cotización formal
-     │                                                       │  (re-verifica precios en tienda)
-     └──────── Tesorería: pago y recepción ◄── Factura ◄── Aprobador: aprueba el pago de cada OC
+Guía de la clase (Q10 o subida) ──► materiales por estudiante (receta de la clase)
+        │  semestre: N estudiantes
+        ▼
+Chat con el profesor ──► "son 28, pon 2 galones más" ──► recalcula ──► "ok" ──► requerimiento
+                                                                              │
+Solicitante (fuera de clases, o sube un PDF/Excel) ──────────────────────────►│
+                                                                              ▼
+Memoria (histórico + órdenes aprobadas) ──► Estudio de mercado ──► el agente elige y genera las OC
+                                                                              │
+                                  Financiera aprueba ◄────────────────────────┘
+                                         │
+                                         ▼
+                 Ruta de compra (PDF / texto para WhatsApp) ──► quien compra
 ```
+
+## Roles
+
+| Rol | Hace |
+|---|---|
+| Solicitante / docente | Pide compras fuera de clases (formulario o subiendo el documento) y conversa con el agente sobre sus clases |
+| Financiera | Aprueba el dinero (órdenes), ayuda al agente cuando no encuentra algo, registra pago y recepción, administra clases y memoria |
+| Admin | Usuarios y configuración |
+
+## Lo nuevo de la v2
+
+- **Clases** (`/clases`): se crean subiendo la guía (PDF, también escaneado, Word o Excel) mientras no hay acceso a Q10.
+  La IA extrae los materiales y los expresa por estudiante; herramientas y equipos reutilizables quedan sin comprar.
+- **Conversación con el profesor**: chat dentro de la app (WhatsApp con Kapso queda preparado en `backend/app/canales.py`).
+  Entiende ajustes en lenguaje natural; los números los calcula el código. Lo que aprueba el profesor se vuelve la
+  referencia del semestre siguiente (solo cambia la cantidad según los estudiantes).
+- **Memoria del agente** (`/memoria`): se carga el histórico de compras (Excel/CSV por columnas, u órdenes y facturas en PDF)
+  y cada orden aprobada se suma sola. Al cotizar, el agente va primero al proveedor habitual y solo cambia si otra
+  opción verificada es más barata por más del umbral (15 % por defecto). Proveedores locales sin tienda en línea
+  entran con el precio de la última compra (marcado para confirmar).
+- **Autonomía**: al terminar el estudio, el agente elige lo recomendado y genera las órdenes. Si algo no se puede
+  comprar, se detiene y le pide ayuda a financiera.
+- **Ruta de compra** por requerimiento: paradas por proveedor, en línea o presencial, con PDF y texto para WhatsApp.
+- **Requerimiento desde documento**: se sube el formato, una lista o una cotización y el agente llena el formulario.
+
+## Pendiente
+
+- **Q10**: falta el acceso (próxima reunión). Las clases ya tienen `codigo_q10` y las guías `origen`.
+- **WhatsApp (Kapso)**: falta confirmar el número. El primer mensaje al profesor debe ser una plantilla aprobada por Meta.
+- **Histórico real** de compras de UPARSISTEM para entrenar la memoria (los de `scripts/ejemplos` son ficticios).
+- Siigo, tarifas de retención con contabilidad, SMTP/PostgreSQL para producción.
 
 ## Arranque
 
@@ -27,19 +66,8 @@ Equivalente manual: `cd frontend && npm install && npm run build`, luego desde l
 Para desarrollar la interfaz con recarga en caliente: uvicorn en :8000 y `npm run dev` en `frontend/` (:5173).
 
 **Cuentas iniciales** (clave `Uparsistem2026*`, se exige cambiarla en el primer ingreso):
-`admin@`, `solicitante@`, `verificador@`, `compras@`, `aprobador@`, `tesoreria@uparsistem.edu.co`.
+`admin@`, `docente@`, `financiera@uparsistem.edu.co`.
 El administrador crea los usuarios reales (Usuarios → Nuevo) y desactiva los de prueba.
-
-## Roles
-
-| Rol | Hace |
-|---|---|
-| Solicitante | Crea requerimientos (cualquier funcionario) |
-| Verificador | Aprueba la solicitud antes del estudio — paso opcional, se activa en Configuración |
-| Compras | Revisa el estudio, elige opciones, pide re-cotización con instrucciones, carga cotizaciones formales de proveedores locales, genera las órdenes, ajusta proveedor/NIT/retenciones |
-| Aprobador | Aprueba o rechaza el pago de cada orden (al rechazar vuelve a compras) |
-| Tesorería | Registra pago (referencia + soporte), factura del proveedor y recepción / devolución |
-| Admin | Usuarios, configuración. Una persona puede tener varios roles |
 
 ## Precisión de precios — cómo se evita "en la tienda vale otra cosa"
 
@@ -86,8 +114,8 @@ retefuente 2,5 % = 65.680, ReteICA 10 ‰ = 26.272, total a pagar 2.535.248.
 ## Pruebas
 
 ```bash
-python scripts/prueba_api.py          # flujo completo con los 6 roles, estudio simulado (~10 s)
-python scripts/prueba_api.py --real   # igual, contra las tiendas reales (unos minutos)
+python scripts/crear_ejemplos.py      # guía de clase y histórico de compras de EJEMPLO (ficticios)
+python scripts/prueba_v2.py           # con el servidor corriendo: histórico -> clase -> chat -> cotización -> ruta
 python scripts/prueba_tiendas.py      # pruebas sin red del módulo de búsqueda
 ```
 
@@ -106,11 +134,3 @@ frontend/                React + TypeScript + Tailwind (Vite)
 recursos/                formatos entregados por UPARSISTEM (se importa el listado de proveedores)
 legacy/                  demo anterior (Streamlit) y sus corridas
 ```
-
-## Pendiente / fuera de alcance de esta versión
-
-- Integración Q10 (requiere acceso a su API) y Siigo.
-- Confirmar con contabilidad las tarifas por defecto (retefuente 2,5 %, ReteICA 10 ‰, IVA en 0 porque el
-  precio de tienda ya lo incluye) y la base mínima de retención.
-- Para producción: PostgreSQL (`COMPRAS_DATABASE_URL`), SMTP para correos, HTTPS detrás de un proxy y
-  respaldo diario de `backend/datos/`.

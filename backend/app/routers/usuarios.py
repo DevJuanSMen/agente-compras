@@ -34,6 +34,7 @@ class UsuarioEntrada(BaseModel):
     roles: list[str] = ["solicitante"]
     activo: bool = True
     notificar_correo: bool = True
+    whatsapp: str = ""
 
 
 class Preferencias(BaseModel):
@@ -78,7 +79,18 @@ def preferencias(datos: Preferencias, u: Usuario = Depends(usuario_actual), db: 
 
 @router.get("/usuarios")
 def listar(_: Usuario = Depends(requiere("admin")), db: Session = Depends(obtener_sesion)):
-    return [usuario_dict(u) for u in db.scalars(select(Usuario).order_by(Usuario.nombre))]
+    from ..semilla import EMAIL_AGENTE
+
+    return [usuario_dict(u) for u in db.scalars(select(Usuario).where(Usuario.email != EMAIL_AGENTE)
+                                                 .order_by(Usuario.nombre))]
+
+
+@router.get("/docentes")
+def docentes(_: Usuario = Depends(requiere("financiera")), db: Session = Depends(obtener_sesion)):
+    """Para asignar el profesor de cada clase."""
+    todos = db.scalars(select(Usuario).where(Usuario.activo.is_(True)).order_by(Usuario.nombre)).all()
+    return [{"id": u.id, "nombre": u.nombre, "email": u.email, "whatsapp": u.whatsapp}
+            for u in todos if "solicitante" in (u.roles or [])]
 
 
 def _validar_roles(roles: list[str]) -> list[str]:
@@ -97,7 +109,7 @@ def crear(datos: UsuarioEntrada, admin: Usuario = Depends(requiere("admin")), db
         raise HTTPException(409, "Ya existe un usuario con ese correo")
     u = Usuario(nombre=datos.nombre.strip(), email=email, cargo=datos.cargo, area=datos.area,
                 roles=_validar_roles(datos.roles), activo=datos.activo, notificar_correo=datos.notificar_correo,
-                clave_hash=hashear(CLAVE_INICIAL), debe_cambiar_clave=True)
+                whatsapp=datos.whatsapp.strip(), clave_hash=hashear(CLAVE_INICIAL), debe_cambiar_clave=True)
     db.add(u)
     db.flush()
     servicios.registrar(db, "usuario", u.id, admin, "creado", ", ".join(u.roles))
@@ -118,6 +130,7 @@ def editar(uid: int, datos: UsuarioEntrada, admin: Usuario = Depends(requiere("a
     u.roles = _validar_roles(datos.roles)
     u.activo = datos.activo
     u.notificar_correo = datos.notificar_correo
+    u.whatsapp = datos.whatsapp.strip()
     servicios.registrar(db, "usuario", u.id, admin, "editado", ", ".join(u.roles))
     db.commit()
     return usuario_dict(u)

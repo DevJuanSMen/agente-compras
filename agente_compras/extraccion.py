@@ -1,0 +1,366 @@
+"""Lectura de documentos: guias de clase, requerimientos y compras historicas.
+
+Primero se saca el texto del archivo (PDF, Excel, Word, CSV). Si un PDF no
+trae texto (escaneado), se le entrega el PDF completo a Gemini, que lo lee
+como imagen. La IA solo estructura lo que dice el documento: no inventa
+cantidades; si el documento no las trae, lo marca.
+"""
+from __future__ import annotations
+
+import csv
+import io
+import re
+from typing import Callable, List, Literal, Optional
+
+from pydantic import BaseModel, Field
+
+from . import config
+from .llm import CadenaLLM
+
+Progreso = Callable[[str], None]
+MAX_TEXTO = 60_000  # caracteres que se le pasan a la IA por documento
+MIN_TEXTO_UTIL = 120  # menos que esto en un PDF = probablemente escaneado
+
+
+def _nada(_: str) -> None:
+    return None
+
+
+# ---------------------------------------------------------------------------
+# Esquemas de salida
+# ---------------------------------------------------------------------------
+class MaterialExtraido(BaseModel):
+    descripcion: str = Field(description="Nombre del material como se compraria en una tienda")
+    especificaciones: str = Field("", description="Referencia, medida, norma, marca o presentacion")
+    unidad: str = Field("UND", description="UND, LITRO, GALON, KG, METRO, PAR, CAJA, PAQ, ROLLO, KIT...")
+    por_estudiante: Optional[float] = Field(
+        None, description="Cantidad que consume UN estudiante en el curso. null si el documento no lo permite saber")
+    cantidad_documento: Optional[float] = Field(None, description="Cantidad tal como aparece en el documento")
+    base_documento: Literal["estudiante", "grupo", "curso", "desconocida"] = Field(
+        "desconocida", description="A que se refiere la cantidad del documento")
+    tamano_grupo: Optional[int] = Field(None, description="Si la cantidad es por grupo: estudiantes por grupo")
+    actividad: str = Field("", description="Practica o tema de la guia donde se usa")
+    consumible: bool = Field(True, description="false si es herramienta o equipo que se reutiliza cada semestre")
+
+
+class GuiaExtraida(BaseModel):
+    clase: str = ""
+    programa: str = ""
+    resumen: str = Field("", description="Una o dos frases de que trata la guia")
+    estudiantes_referencia: Optional[int] = Field(None, description="Numero de estudiantes si la guia lo menciona")
+    materiales: List[MaterialExtraido] = Field(default_factory=list)
+
+
+class ItemExtraido(BaseModel):
+    cantidad: float = 1
+    unidad: str = "UND"
+    descripcion: str
+    especificaciones: str = ""
+    marca_preferida: str = ""
+    programa: str = ""
+    observaciones: str = ""
+
+
+class RequerimientoExtraido(BaseModel):
+    nombre_cargo: str = ""
+    destino: str = ""
+    area: str = ""
+    justificacion: str = ""
+    fecha_requerida: str = Field("", description="AAAA-MM-DD o vacio")
+    items: List[ItemExtraido] = Field(default_factory=list)
+
+
+class CompraHistorica(BaseModel):
+    fecha: str = Field("", description="AAAA-MM-DD o vacio")
+    descripcion: str
+    cantidad: Optional[float] = None
+    unidad: str = "UND"
+    precio_unitario: Optional[float] = Field(None, description="Valor unitario en pesos, sin separadores")
+    proveedor: str = ""
+    nit: str = ""
+    programa: str = Field("", description="Programa, clase o laboratorio para el que se compro")
+    referencia: str = Field("", description="Numero de orden de compra o factura")
+
+
+class HistoricoExtraido(BaseModel):
+    compras: List[CompraHistorica] = Field(default_factory=list)
+
+
+# ---------------------------------------------------------------------------
+# Texto de cada tipo de archivo
+# ---------------------------------------------------------------------------
+def extension(nombre: str) -> str:
+    return ("." + nombre.rsplit(".", 1)[-1].lower()) if "." in nombre else ""
+
+
+def texto_de_archivo(datos: bytes, nombre: str) -> str:
+    ext = extension(nombre)
+    if ext == ".pdf":
+        import fitz
+
+        with fitz.open(stream=datos, filetype="pdf") as doc:
+            return "\n\n".join(f"--- Pagina {n + 1} ---\n{p.get_text()}" for n, p in enumerate(doc))
+    if ext in (".xlsx", ".xlsm"):
+        return "\n\n".join(f"--- Hoja {t} ---\n" + "\n".join(" | ".join(f) for f in filas)
+                           for t, filas in filas_excel(datos).items())
+    if ext == ".csv":
+        return "\n".join(" | ".join(f) for f in filas_csv(datos))
+    if ext == ".docx":
+        import docx
+
+        d = docx.Document(io.BytesIO(datos))
+        partes = [p.text for p in d.paragraphs if p.text.strip()]
+        for tabla in d.tables:
+            for fila in tabla.rows:
+                partes.append(" | ".join(c.text.strip() for c in fila.cells))
+        return "\n".join(partes)
+    if ext in (".txt", ".md"):
+        return datos.decode("utf-8", errors="replace")
+    raise ValueError(f"No se puede leer archivos {ext or 'sin extension'}. Use PDF, Excel, Word o CSV.")
+
+
+def filas_excel(datos: bytes) -> dict[str, list[list[str]]]:
+    import openpyxl
+
+    wb = openpyxl.load_workbook(io.BytesIO(datos), data_only=True, read_only=True)
+    salida: dict[str, list[list[str]]] = {}
+    for ws in wb.worksheets:
+        filas: list[list[str]] = []
+        vacias = 0
+        for fila in ws.iter_rows(values_only=True):
+            celdas = [_celda(c) for c in fila]
+            while celdas and not celdas[-1]:
+                celdas.pop()
+            if not any(celdas):
+                vacias += 1
+                if vacias > 50:  # formatos con 1 048 576 filas "usadas"
+                    break
+                continue
+            vacias = 0
+            filas.append(celdas)
+        if filas:
+            salida[ws.title] = filas
+    return salida
+
+
+def filas_csv(datos: bytes) -> list[list[str]]:
+    texto = datos.decode("utf-8-sig", errors="replace")
+    try:
+        dialecto = csv.Sniffer().sniff(texto[:4000], delimiters=",;\t|")
+    except csv.Error:
+        dialecto = csv.excel
+    return [[c.strip() for c in f] for f in csv.reader(io.StringIO(texto), dialecto) if any(c.strip() for c in f)]
+
+
+def _celda(c) -> str:
+    if c is None:
+        return ""
+    if hasattr(c, "strftime"):
+        return c.strftime("%Y-%m-%d")
+    if isinstance(c, float) and c.is_integer():
+        return str(int(c))
+    return re.sub(r"\s+", " ", str(c)).strip()
+
+
+# ---------------------------------------------------------------------------
+# Extraccion con IA
+# ---------------------------------------------------------------------------
+SISTEMA_GUIA = """Eres el asistente de compras de UPARSISTEM, una institucion tecnica de Valledupar (Colombia).
+Te entregan la guia o plan de una clase practica. Extrae TODOS los materiales, insumos y elementos que la clase
+necesita comprar. Reglas:
+- Expresa la cantidad POR ESTUDIANTE para todo el curso (todas las practicas de la guia sumadas).
+  Si la guia dice "por grupo de 4", divide entre 4. Si da el total del curso y el numero de estudiantes, divide.
+  Si la guia no da ninguna cantidad, deja por_estudiante en null: NO inventes.
+- Las herramientas y equipos que se reutilizan (gato hidraulico, multimetro, llaves) van con consumible=false.
+- Los elementos de proteccion personal desechables (guantes de nitrilo, tapabocas) SI son consumibles.
+- Describe cada material como se buscaria en una tienda colombiana (ej: "Refrigerante para radiador verde 1 galon").
+- Une duplicados: si un material aparece en varias practicas, suma las cantidades en una sola linea.
+- Unidades en mayusculas y en espanol: UND, LITRO, GALON, KG, METRO, PAR, CAJA, PAQ, ROLLO, KIT, JUEGO."""
+
+SISTEMA_REQUERIMIENTO = """Eres el asistente de compras de UPARSISTEM (Valledupar, Colombia). Te entregan un
+requerimiento de compra (formato de la institucion, una lista, un correo o una cotizacion). Extrae los datos del
+solicitante si aparecen y cada elemento pedido con su cantidad, unidad y especificaciones. Reglas:
+- No inventes elementos ni cantidades. Si un elemento no trae cantidad, usa 1 y dilo en observaciones.
+- Copia las especificaciones tecnicas tal cual (referencias, medidas, capacidades, marcas).
+- Ignora encabezados, firmas, notas del formato y filas vacias."""
+
+SISTEMA_HISTORICO = """Eres el asistente de compras de UPARSISTEM. Te entregan compras ya hechas por la
+institucion (ordenes de compra, facturas o una tabla). Extrae una linea por cada elemento comprado con su
+proveedor, precio unitario, cantidad, fecha y para que programa o clase fue si aparece. Reglas:
+- El precio unitario en pesos colombianos como numero (sin $, sin puntos de miles).
+- Si la orden tiene un solo proveedor, repitelo en cada linea.
+- No inventes datos: deja vacio o null lo que no aparezca."""
+
+
+def _recortar(texto: str) -> str:
+    texto = re.sub(r"[ \t]+", " ", texto)
+    texto = re.sub(r"\n{3,}", "\n\n", texto)
+    return texto[:MAX_TEXTO]
+
+
+def _pdf_con_gemini(datos: bytes, sistema: str, pedido: str, esquema: type[BaseModel],
+                    progreso: Progreso) -> BaseModel:
+    """PDF escaneado: Gemini lo lee directamente (texto + imagen de cada pagina)."""
+    import json
+
+    from google import genai
+    from google.genai import types
+
+    clave = config.clave_de("gemini")
+    if not clave:
+        raise RuntimeError("El PDF parece escaneado (no tiene texto) y para leerlo hace falta GEMINI_API_KEY.")
+    progreso("El PDF no tiene texto seleccionable: se lee como imagen con Gemini")
+    cliente = genai.Client(api_key=clave)
+    instruccion = (f"{sistema}\n\nResponde SOLO con json que cumpla este JSON Schema:\n"
+                   f"{json.dumps(esquema.model_json_schema(), ensure_ascii=False)}")
+    r = cliente.models.generate_content(
+        model=config.MODELO_GEMINI,
+        contents=[types.Part.from_bytes(data=datos, mime_type="application/pdf"), pedido],
+        config=types.GenerateContentConfig(system_instruction=instruccion, temperature=0.1,
+                                           response_mime_type="application/json", max_output_tokens=8000),
+    )
+    return esquema.model_validate_json(r.text or "{}")
+
+
+def _extraer(datos: bytes, nombre: str, sistema: str, pedido: str, esquema: type[BaseModel],
+             llm: CadenaLLM | None, progreso: Progreso) -> tuple[BaseModel, str]:
+    texto = texto_de_archivo(datos, nombre)
+    util = re.sub(r"--- (Pagina|Hoja) [^\n]* ---|\s", "", texto)
+    if extension(nombre) == ".pdf" and len(util) < MIN_TEXTO_UTIL:
+        return _pdf_con_gemini(datos, sistema, pedido, esquema, progreso), texto
+    llm = llm or CadenaLLM()
+    if not llm.hay_modelo:
+        raise RuntimeError("No hay clave de IA configurada para leer el documento (GEMINI_API_KEY).")
+    progreso(f"Leyendo {nombre} ({len(texto):,} caracteres)".replace(",", "."))
+    salida = llm.json(sistema=sistema, usuario=f"{pedido}\n\nDOCUMENTO ({nombre}):\n{_recortar(texto)}",
+                      esquema=esquema, progreso=progreso)
+    return salida, texto
+
+
+def leer_guia(datos: bytes, nombre: str, *, clase: str = "", llm: CadenaLLM | None = None,
+              progreso: Progreso = _nada) -> tuple[GuiaExtraida, str]:
+    pedido = "Extrae los materiales de esta guia de clase" + (f" ({clase})" if clase else "") + "."
+    guia, texto = _extraer(datos, nombre, SISTEMA_GUIA, pedido, GuiaExtraida, llm, progreso)
+    for m in guia.materiales:
+        m.unidad = (m.unidad or "UND").upper().strip()[:30]
+        if m.por_estudiante is None and m.cantidad_documento:
+            if m.base_documento == "grupo" and m.tamano_grupo:
+                m.por_estudiante = m.cantidad_documento / m.tamano_grupo
+            elif m.base_documento in ("curso",) and guia.estudiantes_referencia:
+                m.por_estudiante = m.cantidad_documento / guia.estudiantes_referencia
+            elif m.base_documento == "estudiante":
+                m.por_estudiante = m.cantidad_documento
+    return guia, texto
+
+
+def leer_requerimiento(datos: bytes, nombre: str, *, llm: CadenaLLM | None = None,
+                       progreso: Progreso = _nada) -> RequerimientoExtraido:
+    req, _ = _extraer(datos, nombre, SISTEMA_REQUERIMIENTO, "Extrae el requerimiento de compra.",
+                      RequerimientoExtraido, llm, progreso)
+    req.items = [i for i in req.items if i.descripcion.strip() and i.cantidad > 0]
+    for i in req.items:
+        i.unidad = (i.unidad or "UND").upper().strip()[:30]
+    return req
+
+
+def leer_historico(datos: bytes, nombre: str, *, llm: CadenaLLM | None = None,
+                   progreso: Progreso = _nada) -> list[CompraHistorica]:
+    """Tablas grandes: por columnas si se reconocen los encabezados (sin IA y sin
+    limite de filas); si no, por bloques con IA."""
+    ext = extension(nombre)
+    if ext in (".xlsx", ".xlsm", ".csv"):
+        hojas = filas_excel(datos) if ext != ".csv" else {"csv": filas_csv(datos)}
+        directas: list[CompraHistorica] = []
+        for filas in hojas.values():
+            directas += _historico_por_columnas(filas)
+        if directas:
+            progreso(f"{len(directas)} compras leídas por columnas")
+            return directas
+        llm = llm or CadenaLLM()
+        salida: list[CompraHistorica] = []
+        for filas in hojas.values():
+            for i in range(0, len(filas), 80):
+                # Cada bloque lleva la primera fila (encabezados) para dar contexto.
+                trozo = filas[i:i + 80] if i == 0 else [filas[0]] + filas[i:i + 80]
+                bloque = "\n".join(" | ".join(f) for f in trozo)
+                progreso(f"Leyendo filas {i + 1}-{min(i + 80, len(filas))}")
+                r = llm.json(sistema=SISTEMA_HISTORICO, usuario=f"Extrae las compras:\n{bloque}",
+                             esquema=HistoricoExtraido, progreso=progreso)
+                salida += r.compras
+        return salida
+    r, _ = _extraer(datos, nombre, SISTEMA_HISTORICO, "Extrae las compras de este documento.",
+                    HistoricoExtraido, llm, progreso)
+    return r.compras
+
+
+_COLUMNAS = {
+    "descripcion": ("descripcion", "elemento", "producto", "articulo", "item", "insumo", "detalle", "concepto"),
+    "proveedor": ("proveedor", "razon social", "tercero", "almacen", "tienda", "vendedor"),
+    "precio_unitario": ("valor unitario", "vr unitario", "precio unitario", "vr. unitario", "costo unitario",
+                        "precio", "valor unit"),
+    "cantidad": ("cantidad", "cant"),
+    "unidad": ("unidad", "und", "u/m", "medida"),
+    "fecha": ("fecha",),
+    "nit": ("nit", "identificacion", "documento"),
+    "programa": ("programa", "clase", "laboratorio", "area", "proceso", "destino"),
+    "referencia": ("orden", "oc", "factura", "consecutivo", "numero"),
+}
+
+
+def _sin_tildes(t: str) -> str:
+    import unicodedata
+
+    return unicodedata.normalize("NFKD", t).encode("ascii", "ignore").decode().lower().strip()
+
+
+def _historico_por_columnas(filas: list[list[str]]) -> list[CompraHistorica]:
+    for n, fila in enumerate(filas[:15]):
+        mapa: dict[str, int] = {}
+        for j, celda in enumerate(fila):
+            c = _sin_tildes(celda)
+            if not c:
+                continue
+            for campo, nombres in _COLUMNAS.items():
+                if campo not in mapa and any(c == x or c.startswith(x) for x in nombres):
+                    mapa[campo] = j
+                    break
+        if {"descripcion", "proveedor"} <= mapa.keys():
+            salida = []
+            for f in filas[n + 1:]:
+                val = lambda k: f[mapa[k]].strip() if k in mapa and mapa[k] < len(f) else ""  # noqa: E731
+                if not val("descripcion") or not val("proveedor"):
+                    continue
+                salida.append(CompraHistorica(
+                    descripcion=val("descripcion"), proveedor=val("proveedor"), nit=val("nit"),
+                    precio_unitario=_numero(val("precio_unitario")), cantidad=_numero(val("cantidad")),
+                    unidad=(val("unidad") or "UND").upper()[:30], fecha=_fecha(val("fecha")),
+                    programa=val("programa"), referencia=val("referencia")))
+            return salida
+    return []
+
+
+def _numero(t: str) -> float | None:
+    t = re.sub(r"[^\d,.\-]", "", t or "")
+    if not t:
+        return None
+    if "," in t and "." in t:  # 1.234.567,89
+        t = t.replace(".", "").replace(",", ".")
+    elif t.count(".") > 1 or re.search(r"\.\d{3}$", t):  # 1.234.567
+        t = t.replace(".", "")
+    elif "," in t:
+        t = t.replace(",", "." if re.search(r",\d{1,2}$", t) else "")
+    try:
+        return float(t)
+    except ValueError:
+        return None
+
+
+def _fecha(t: str) -> str:
+    t = (t or "").strip()
+    if re.match(r"^\d{4}-\d{2}-\d{2}", t):
+        return t[:10]
+    m = re.match(r"^(\d{1,2})[/-](\d{1,2})[/-](\d{4})", t)
+    if m:
+        d, mes, a = m.groups()
+        return f"{a}-{int(mes):02d}-{int(d):02d}"
+    return ""

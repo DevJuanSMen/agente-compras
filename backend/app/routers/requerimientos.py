@@ -51,6 +51,7 @@ class RequerimientoEntrada(BaseModel):
     sitios_extra: list[str] = []
     proveedores_sugeridos: list[int] = []
     items: list[ItemEntrada] = Field(min_length=1)
+    documento: str = ""  # archivo del que se extrajo (si se subio)
     enviar: bool = False
 
 
@@ -95,6 +96,8 @@ def _aplicar(req: Requerimiento, datos: RequerimientoEntrada) -> None:
     req.fuentes = datos.fuentes
     req.sitios_extra = [s.strip() for s in datos.sitios_extra if s.strip()][:8]
     req.proveedores_sugeridos = datos.proveedores_sugeridos
+    if datos.documento:
+        req.documento = datos.documento
     imagenes = {i.orden: i.imagen for i in req.items}
     req.items.clear()
     for n, it in enumerate(datos.items):
@@ -106,7 +109,7 @@ def _aplicar(req: Requerimiento, datos: RequerimientoEntrada) -> None:
 def listar(estado: str = "", q: str = "", mios: bool = False, u: Usuario = Depends(usuario_actual),
            db: Session = Depends(obtener_sesion)):
     consulta = select(Requerimiento).order_by(Requerimiento.creado_en.desc())
-    if mios or not u.tiene("verificador", "compras", "aprobador", "tesoreria"):
+    if mios or not u.tiene("financiera"):
         consulta = consulta.where(Requerimiento.solicitante_id == u.id)
     if estado:
         consulta = consulta.where(Requerimiento.estado.in_(estado.split(",")))
@@ -118,7 +121,7 @@ def listar(estado: str = "", q: str = "", mios: bool = False, u: Usuario = Depen
 
 
 @router.post("")
-def crear(datos: RequerimientoEntrada, u: Usuario = Depends(requiere("solicitante", "compras")),
+def crear(datos: RequerimientoEntrada, u: Usuario = Depends(requiere("solicitante", "financiera")),
           db: Session = Depends(obtener_sesion)):
     _validar_fuentes(datos)
     req = Requerimiento(consecutivo=servicios.siguiente_consecutivo(db, "requerimiento"), solicitante_id=u.id,
@@ -131,6 +134,24 @@ def crear(datos: RequerimientoEntrada, u: Usuario = Depends(requiere("solicitant
         flujo.enviar(db, req, u)
     db.commit()
     return req_detalle(db, u, req)
+
+
+EXT_REQ = {".pdf", ".xlsx", ".xlsm", ".docx", ".csv", ".txt"}
+
+
+@router.post("/extraer")
+def extraer(archivo: UploadFile = File(...), u: Usuario = Depends(requiere("solicitante", "financiera"))):
+    """Lee un requerimiento en PDF/Excel/Word y devuelve los datos para llenar el formulario."""
+    from agente_compras.extraccion import leer_requerimiento
+
+    ruta = guardar_archivo(archivo, "requerimientos", EXT_REQ)
+    try:
+        datos = leer_requerimiento((DIR_ARCHIVOS / ruta).read_bytes(), archivo.filename or "requerimiento")
+    except Exception as exc:
+        raise HTTPException(422, f"No se pudo leer el documento: {str(exc)[:300]}")
+    if not datos.items:
+        raise HTTPException(422, "No encontré elementos para comprar en el documento")
+    return {"documento": ruta, "nombre": archivo.filename, **datos.model_dump()}
 
 
 @router.get("/{rid}")
@@ -169,7 +190,7 @@ class Decision(BaseModel):
 
 
 @router.post("/{rid}/verificar")
-def verificar(rid: int, datos: Decision, u: Usuario = Depends(requiere("verificador")),
+def verificar(rid: int, datos: Decision, u: Usuario = Depends(requiere("financiera")),
               db: Session = Depends(obtener_sesion)):
     req = obtener(db, u, rid)
     flujo.verificar(db, req, u, datos.aprobado, datos.motivo)
@@ -197,7 +218,7 @@ def cancelar(rid: int, datos: Motivo, u: Usuario = Depends(usuario_actual), db: 
 def subir_imagen(rid: int, item_id: int, archivo: UploadFile = File(...), u: Usuario = Depends(usuario_actual),
                  db: Session = Depends(obtener_sesion)):
     req = obtener(db, u, rid)
-    if req.solicitante_id != u.id and not u.tiene("compras"):
+    if req.solicitante_id != u.id and not u.tiene("financiera"):
         raise HTTPException(403, "No puede modificar este requerimiento")
     item = _item(req, item_id)
     item.imagen = guardar_archivo(archivo, f"req{req.id}", EXT_IMAGEN)
@@ -217,7 +238,7 @@ class Reestudio(BaseModel):
 
 
 @router.post("/{rid}/estudio")
-def reestudiar(rid: int, datos: Reestudio, u: Usuario = Depends(requiere("compras")),
+def reestudiar(rid: int, datos: Reestudio, u: Usuario = Depends(requiere("financiera")),
                db: Session = Depends(obtener_sesion)):
     req = obtener(db, u, rid)
     if req.estado not in ("estudio_listo",) and not (req.estado == "en_estudio" and req.estudios
@@ -233,7 +254,7 @@ class Seleccion(BaseModel):
 
 
 @router.post("/{rid}/items/{item_id}/seleccion")
-def seleccionar(rid: int, item_id: int, datos: Seleccion, u: Usuario = Depends(requiere("compras")),
+def seleccionar(rid: int, item_id: int, datos: Seleccion, u: Usuario = Depends(requiere("financiera")),
                 db: Session = Depends(obtener_sesion)):
     req = obtener(db, u, rid)
     flujo.seleccionar(db, req, _item(req, item_id), datos.oferta_id, u)
@@ -247,7 +268,7 @@ class Exclusion(BaseModel):
 
 
 @router.post("/{rid}/items/{item_id}/excluir")
-def excluir(rid: int, item_id: int, datos: Exclusion, u: Usuario = Depends(requiere("compras")),
+def excluir(rid: int, item_id: int, datos: Exclusion, u: Usuario = Depends(requiere("financiera")),
             db: Session = Depends(obtener_sesion)):
     req = obtener(db, u, rid)
     flujo.exigir_estado(req, "estudio_listo")
@@ -262,7 +283,7 @@ def excluir(rid: int, item_id: int, datos: Exclusion, u: Usuario = Depends(requi
 
 
 @router.post("/{rid}/usar-recomendadas")
-def usar_recomendadas(rid: int, u: Usuario = Depends(requiere("compras")), db: Session = Depends(obtener_sesion)):
+def usar_recomendadas(rid: int, u: Usuario = Depends(requiere("financiera")), db: Session = Depends(obtener_sesion)):
     req = obtener(db, u, rid)
     n = flujo.usar_recomendadas(db, req, u)
     db.commit()
@@ -276,7 +297,7 @@ def agregar_cotizacion(
     unidades_paquete: float = Form(1, gt=0), incluye_iva: bool = Form(True), vigencia: str = Form(""),
     plazo_entrega: str = Form(""), forma_pago: str = Form(""), garantia: str = Form(""),
     observaciones: str = Form(""), archivo: Optional[UploadFile] = File(None),
-    u: Usuario = Depends(requiere("compras")), db: Session = Depends(obtener_sesion),
+    u: Usuario = Depends(requiere("financiera")), db: Session = Depends(obtener_sesion),
 ):
     req = obtener(db, u, rid)
     flujo.exigir_estado(req, "estudio_listo", "en_estudio")
@@ -300,7 +321,7 @@ def agregar_cotizacion(
 
 
 @router.delete("/{rid}/cotizaciones/{cid}")
-def borrar_cotizacion(rid: int, cid: int, u: Usuario = Depends(requiere("compras")),
+def borrar_cotizacion(rid: int, cid: int, u: Usuario = Depends(requiere("financiera")),
                       db: Session = Depends(obtener_sesion)):
     req = obtener(db, u, rid)
     c = db.get(CotizacionManual, cid)
@@ -322,7 +343,7 @@ class GenerarOrdenes(BaseModel):
 
 
 @router.post("/{rid}/ordenes")
-def generar_ordenes(rid: int, datos: GenerarOrdenes, u: Usuario = Depends(requiere("compras")),
+def generar_ordenes(rid: int, datos: GenerarOrdenes, u: Usuario = Depends(requiere("financiera")),
                     db: Session = Depends(obtener_sesion)):
     req = obtener(db, u, rid)
     if datos.forma_pago not in ("contado", "credito"):
@@ -334,7 +355,7 @@ def generar_ordenes(rid: int, datos: GenerarOrdenes, u: Usuario = Depends(requie
 
 
 @router.get("/{rid}/solicitud-cotizacion")
-def solicitud_cotizacion(rid: int, proveedor_id: Optional[int] = None, u: Usuario = Depends(requiere("compras")),
+def solicitud_cotizacion(rid: int, proveedor_id: Optional[int] = None, u: Usuario = Depends(requiere("financiera")),
                          db: Session = Depends(obtener_sesion)):
     """Texto de solicitud de cotizacion para proveedores locales (paso "enviar
     solicitud de cotizacion al proveedor" del flujograma)."""
@@ -352,6 +373,32 @@ def solicitud_cotizacion(rid: int, proveedor_id: Optional[int] = None, u: Usuari
               f"Cordialmente,\n{u.nombre}\n{u.cargo or 'Compras'} - {emp['nombre']}\n{emp['telefono']}")
     return {"asunto": f"Solicitud de cotización {req.consecutivo} - {emp['nombre']}", "cuerpo": cuerpo,
             "para": prov.email if prov else ""}
+
+
+@router.post("/{rid}/reabrir")
+def reabrir(rid: int, u: Usuario = Depends(requiere("financiera")), db: Session = Depends(obtener_sesion)):
+    """Financiera quiere cambiar alguna opcion antes de aprobar."""
+    req = obtener(db, u, rid)
+    flujo.reabrir(db, req, u)
+    db.commit()
+    return req_detalle(db, u, req)
+
+
+@router.get("/{rid}/ruta")
+def ver_ruta(rid: int, u: Usuario = Depends(usuario_actual), db: Session = Depends(obtener_sesion)):
+    from .. import ruta
+
+    return ruta.construir(db, obtener(db, u, rid))
+
+
+@router.get("/{rid}/documentos/ruta.pdf")
+def doc_ruta(rid: int, token: str = Query(...), db: Session = Depends(obtener_sesion)):
+    from .. import ruta
+
+    u = _usuario_descarga(token, db)
+    req = obtener(db, u, rid)
+    datos = ruta.pdf(ruta.construir(db, req), servicios.config(db, "empresa"))
+    return _archivo(datos, f"Ruta_compra_{req.consecutivo}.pdf", "application/pdf")
 
 
 # --- Documentos -------------------------------------------------------------

@@ -23,7 +23,7 @@ export function Ordenes() {
         <div className="flex flex-wrap gap-1.5 border-b border-slate-100 p-3">
           {[['', 'Todas'], ...Object.entries(cat?.estados_oc ?? {})].map(([k, v]) => (
             <button key={k} onClick={() => setParams(k ? { estado: k } : {}, { replace: true })}
-              className={`rounded-full px-3 py-1 text-xs font-medium ${estado === k ? 'bg-slate-800 text-white' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'}`}>{v}</button>
+              className={`rounded-full px-3 py-1 text-xs font-medium ${estado === k ? 'pildora-activa' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'}`}>{v}</button>
           ))}
         </div>
         {isLoading ? <Cargando /> : !data?.length ? <Vacio titulo="No hay órdenes" icono={<ShoppingCart className="size-10" />} /> : (

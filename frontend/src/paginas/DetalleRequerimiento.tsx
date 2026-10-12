@@ -1,7 +1,7 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
-  Ban, CheckCircle2, Copy, Download, FileSpreadsheet, FileText, Mail, Pencil, RefreshCw, Send, ShoppingCart,
-  Sparkles, Upload, XCircle,
+  Ban, CheckCircle2, Copy, Download, FileSpreadsheet, FileText, GraduationCap, Mail, Pencil, RefreshCw, Route, Send,
+  ShoppingCart, Sparkles, Undo2, Upload, XCircle,
 } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
@@ -69,12 +69,17 @@ export function DetalleRequerimiento() {
   return (
     <>
       <EncabezadoPagina
-        titulo={<span className="flex flex-wrap items-center gap-2">{req.consecutivo} <Insignia estado={req.estado} texto={req.estado_texto} /></span>}
+        antetitulo={req.origen === 'clase' ? 'Requerimiento de clase' : 'Requerimiento'}
+        titulo={<span className="flex flex-wrap items-center gap-3">{req.consecutivo} <Insignia estado={req.estado} texto={req.estado_texto} /></span>}
         subtitulo={`${req.destino} · ${req.nombre_cargo} · ${req.area || 'sin área'} · solicitado ${fecha(req.fecha_solicitud)}${req.fecha_requerida ? ` · requerido para ${fecha(req.fecha_requerida)}` : ''}`}
         acciones={<>
           {a.has('editar') && <Link to={`/requerimientos/${id}/editar`}><Boton variante="secundario" icono={<Pencil className="size-4" />}>Editar</Boton></Link>}
           {a.has('enviar') && <Boton icono={<Send className="size-4" />} onClick={() => accion('/enviar', undefined, 'Requerimiento enviado')}>Enviar</Boton>}
           {a.has('verificar') && <Boton icono={<CheckCircle2 className="size-4" />} onClick={() => setModal('verificar')}>Verificar solicitud</Boton>}
+          {req.ordenes.some((o) => o.estado !== 'anulada' && o.estado !== 'rechazada') &&
+            <Link to={`/requerimientos/${id}/ruta`}><Boton icono={<Route className="size-4" />}>Ruta de compra</Boton></Link>}
+          {a.has('reabrir') && <Boton variante="secundario" icono={<Undo2 className="size-4" />}
+            onClick={() => accion('/reabrir', undefined, 'Órdenes anuladas: cambie las opciones y vuelva a generar')}>Cambiar opciones</Boton>}
           <Descargas req={req} />
           {a.has('cancelar') && <Boton variante="fantasma" icono={<Ban className="size-4" />} onClick={() => setModal('cancelar')}>Cancelar</Boton>}
         </>}
@@ -82,13 +87,22 @@ export function DetalleRequerimiento() {
 
       {req.estado === 'rechazado' && req.motivo_rechazo && <Aviso tipo="error" className="mb-4"><b>Rechazado:</b> {req.motivo_rechazo}</Aviso>}
       {req.estado === 'cancelado' && <Aviso tipo="alerta" className="mb-4"><b>Cancelado.</b> {req.motivo_rechazo}</Aviso>}
-      {req.estado === 'pendiente_verificacion' && <Aviso tipo="alerta" className="mb-4">Esperando verificación y aprobación de la solicitud por el área responsable.</Aviso>}
+      {req.origen === 'clase' && req.curso_id && (
+        <Aviso tipo="info" className="mb-4 flex items-center gap-2">
+          <GraduationCap className="size-4 shrink-0" />
+          <span className="flex-1">Lo armó el agente desde la guía de la clase y lo confirmó el profesor por chat. {req.justificacion}</span>
+        </Aviso>
+      )}
+      {req.estado === 'en_estudio' && (
+        <Aviso tipo="info" className="mb-4">El agente está cotizando. Cuando termine, elegirá lo mejor de cada ítem y generará las órdenes de compra para financiera.</Aviso>
+      )}
 
       {puedeElegir && (
-        <div className="sticky top-14 z-20 -mx-4 mb-4 border-y border-marca-200 bg-marca-50/95 px-4 py-3 backdrop-blur sm:mx-0 sm:rounded-xl sm:border">
+        <div className="sticky top-16 z-20 -mx-4 mb-4 border-y border-marca-200 bg-panel-solido/95 px-4 py-3 backdrop-blur sm:mx-0 sm:rounded-2xl sm:border">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="text-sm">
-              <b>Revisión de compras:</b> {resumenSeleccion.elegidos} de {resumenSeleccion.activos} ítems elegidos
+              <b className="text-marca-800">{resumenSeleccion.elegidos < resumenSeleccion.activos ? 'El agente necesita ayuda:' : 'Listo para generar órdenes:'}</b>{' '}
+              {resumenSeleccion.elegidos} de {resumenSeleccion.activos} ítems con opción
               {resumenSeleccion.total > 0 && <> · total estimado <b>{pesos(resumenSeleccion.total)}</b></>}
             </div>
             <div className="flex flex-wrap gap-2">
@@ -143,7 +157,7 @@ export function DetalleRequerimiento() {
         {pestana === 'elementos' && <Elementos req={req} />}
         {pestana === 'ordenes' && (
           <Tarjeta sinPadding>
-            {!req.ordenes.length ? <Vacio titulo="Sin órdenes de compra">Compras genera las órdenes después de revisar el estudio de mercado.</Vacio> : (
+            {!req.ordenes.length ? <Vacio titulo="Sin órdenes de compra">El agente genera las órdenes al terminar de cotizar.</Vacio> : (
               <table className="tabla">
                 <thead><tr><th>Número</th><th>Proveedor</th><th>Estado</th><th>Fecha</th><th className="text-right">Total a pagar</th></tr></thead>
                 <tbody>{req.ordenes.map((o) => (
@@ -162,7 +176,7 @@ export function DetalleRequerimiento() {
             <ol className="relative space-y-4 border-l border-slate-200 pl-5">
               {req.eventos.map((e, i) => (
                 <li key={i}>
-                  <span className="absolute -left-1.5 mt-1.5 size-3 rounded-full border-2 border-white bg-marca-500" />
+                  <span className="absolute -left-1.5 mt-1.5 size-3 rounded-full border-2 border-fondo bg-marca-500" />
                   <p className="text-sm"><b>{e.usuario}</b> · {TEXTO_ACCION[e.accion] ?? e.accion}</p>
                   {e.detalle && <p className="text-xs text-slate-600">{e.detalle}</p>}
                   <p className="text-[11px] text-slate-400">{fecha(e.fecha, true)}</p>
@@ -192,10 +206,10 @@ function Descargas({ req }: { req: Requerimiento }) {
   return (
     <div className="relative">
       <details className="group">
-        <summary className="inline-flex cursor-pointer list-none items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-sm font-medium text-slate-700 shadow-xs hover:bg-slate-50">
+        <summary className="inline-flex cursor-pointer list-none items-center gap-1.5 rounded-lg border border-slate-300 bg-slate-50 px-3.5 py-2 text-sm font-medium text-slate-700 shadow-xs hover:bg-slate-50">
           <Download className="size-4" /> Documentos
         </summary>
-        <div className="absolute right-0 z-30 mt-1 w-64 rounded-lg border border-slate-200 bg-white p-1 shadow-lg">
+        <div className="absolute right-0 z-30 mt-1 w-64 rounded-lg border border-slate-200 bg-panel-solido p-1 shadow-lg">
           <a className="flex items-center gap-2 rounded px-3 py-2 text-sm hover:bg-slate-50" target="_blank" rel="noreferrer"
              href={urlDescarga(`/requerimientos/${req.id}/documentos/requerimiento.xlsx`)}><FileSpreadsheet className="size-4 text-emerald-600" /> Formato de requerimiento</a>
           {hayEstudio && <>
@@ -349,7 +363,7 @@ function BuscadorProveedor({ valor, alCambiar }: { valor: Proveedor | null; alCa
     <div className="relative">
       <input className="entrada" placeholder="Buscar en el listado de proveedores (nombre o NIT)…" value={q} onChange={(e) => setQ(e.target.value)} />
       {q.length >= 2 && data && (
-        <ul className="absolute z-10 mt-1 max-h-56 w-full overflow-y-auto rounded-lg border border-slate-200 bg-white shadow-lg">
+        <ul className="absolute z-10 mt-1 max-h-56 w-full overflow-y-auto rounded-lg border border-slate-200 bg-panel-solido shadow-lg">
           {data.map((p) => (
             <li key={p.id}><button className="w-full px-3 py-2 text-left text-sm hover:bg-slate-50" onClick={() => { alCambiar(p); setQ('') }}>
               <b>{p.nombre}</b> <span className="text-xs text-slate-500">· {p.nit} · {p.ciudad}</span></button></li>

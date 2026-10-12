@@ -21,9 +21,9 @@ from agente_compras.llm import CadenaLLM
 from agente_compras.mercado.estudio import estudiar_item
 from agente_compras.mercado.modelos import ItemSolicitud, OpcionesEstudio
 
-from . import servicios
+from . import memoria, servicios
 from .bd import sesion
-from .modelos import EstudioMercado, Requerimiento
+from .modelos import Curso, EstudioMercado, Requerimiento
 
 log = logging.getLogger("compras.trabajador")
 
@@ -94,6 +94,17 @@ class Trabajador(threading.Thread):
                 verificar_top=int(cfg.get("verificar_top", 6)),
                 usar_navegador=bool(cfg.get("usar_navegador", True)),
             )
+            # Memoria: a que proveedor iria el agente con cada item.
+            clase_id = None
+            if req.curso_id:
+                curso = db.get(Curso, req.curso_id)
+                clase_id = curso.clase_id if curso else None
+            sugerencias: dict[int, dict | None] = {}
+            for i in items:
+                sug = memoria.sugerencia(db, i.descripcion, i.especificaciones, clase_id)
+                i.memoria = sug
+                sugerencias[i.id] = sug
+            umbral = float(servicios.config(db, "flujo").get("umbral_habitual_pct", 15))
             solicitudes = [
                 (i.id, ItemSolicitud(
                     id=i.id, cantidad=i.cantidad, unidad=i.unidad, descripcion=i.descripcion,
@@ -113,8 +124,13 @@ class Trabajador(threading.Thread):
                 bitacora("Aviso: no hay clave de IA configurada; se usa clasificacion basica")
             for n, (item_id, sol) in enumerate(solicitudes):
                 bitacora.item(n, sol.descripcion)
+                sug = sugerencias.get(item_id)
+                if sug:
+                    bitacora(f"Memoria: esto se ha comprado en {sug['proveedor_nombre']} "
+                             f"({sug['veces']} vez/veces, la última {sug.get('fecha') or 'sin fecha'})")
                 try:
-                    r = estudiar_item(sol, opciones, llm=llm, progreso=bitacora)
+                    r = estudiar_item(sol, memoria.preparar_opciones(sug, opciones), llm=llm, progreso=bitacora)
+                    memoria.aplicar(r, sug, umbral)
                     resultado[str(item_id)] = r.model_dump(mode="json")
                 except Exception as exc:  # una linea fallida no tumba el estudio
                     log.exception("Fallo el item %s", item_id)
@@ -125,11 +141,25 @@ class Trabajador(threading.Thread):
                     est.resultado = dict(resultado)
             bitacora.cerrar()
             self._terminar(estudio_id, req_id, consecutivo, resultado, None)
+            self._completar_solo(req_id)
         except Exception as exc:
             log.exception("Fallo el estudio %s", estudio_id)
             bitacora.cerrar()
             self._terminar(estudio_id, req_id, consecutivo, resultado,
                            f"{exc}\n{traceback.format_exc()[-1500:]}")
+
+    def _completar_solo(self, req_id: int) -> None:
+        """Modo autonomo: elegir lo recomendado y generar las ordenes."""
+        from .flujo import completar_solo
+
+        with sesion() as db:
+            if not servicios.config(db, "flujo").get("autonomo", True):
+                return
+            req = db.get(Requerimiento, req_id)
+            if req is None or req.estado != "estudio_listo":
+                return
+            r = completar_solo(db, req)
+            log.info("Agente autonomo en %s: %s", req.consecutivo, r)
 
     def _terminar(self, estudio_id: int, req_id: int, consecutivo: str, resultado: dict,
                   error: str | None) -> None:
@@ -158,16 +188,16 @@ class Trabajador(threading.Thread):
             servicios.registrar(db, "requerimiento", req.id, None,
                                 "estudio_error" if error else "estudio_listo",
                                 f"Estudio v{e.version}: " + (e.paso if error else f"{len(resultado)} línea(s)"))
-            destinatarios = servicios.usuarios_con_rol(db, "compras") + [req.solicitante]
+            destinatarios = servicios.usuarios_con_rol(db, "financiera") + [req.solicitante]
             if error:
-                servicios.notificar(db, servicios.usuarios_con_rol(db, "compras"),
+                servicios.notificar(db, servicios.usuarios_con_rol(db, "financiera"),
                                     f"Falló el estudio de mercado de {consecutivo}",
                                     "Revise la bitácora y reintente el estudio.",
                                     f"/requerimientos/{req.id}", tipo="error")
             else:
-                servicios.notificar(db, destinatarios, f"Estudio de mercado listo: {consecutivo}",
-                                    "El agente terminó de cotizar. Ya puede revisar las opciones y "
-                                    "la recomendación.", f"/requerimientos/{req.id}", tipo="exito")
+                servicios.notificar(db, [req.solicitante], f"Cotización lista: {consecutivo}",
+                                    "El agente terminó de cotizar y está armando las órdenes de compra.",
+                                    f"/requerimientos/{req.id}", tipo="exito")
 
 
 class _Bitacora:

@@ -36,7 +36,7 @@ def catalogos(_: Usuario = Depends(usuario_actual), db: Session = Depends(obtene
         "tipos": servicios.config(db, "tipos"), "unidades": servicios.config(db, "unidades"),
         "fuentes": catalogo_fuentes.describir(), "rubros": catalogo_fuentes.RUBROS,
         "estados_req": ESTADOS_REQ, "estados_oc": ESTADOS_OC, "roles": ROLES,
-        "flujo": servicios.config(db, "flujo"),
+        "flujo": servicios.config(db, "flujo"), "academico": servicios.config(db, "academico"),
     }
 
 
@@ -93,7 +93,7 @@ def proveedores(q: str = "", ciudad: str = "", solo_activos: bool = True, limite
 
 
 @router.post("/proveedores")
-def crear_proveedor(datos: ProveedorEntrada, u: Usuario = Depends(requiere("compras")),
+def crear_proveedor(datos: ProveedorEntrada, u: Usuario = Depends(requiere("financiera")),
                     db: Session = Depends(obtener_sesion)):
     p = Proveedor(**datos.model_dump())
     db.add(p)
@@ -104,7 +104,7 @@ def crear_proveedor(datos: ProveedorEntrada, u: Usuario = Depends(requiere("comp
 
 
 @router.put("/proveedores/{pid}")
-def editar_proveedor(pid: int, datos: ProveedorEntrada, u: Usuario = Depends(requiere("compras")),
+def editar_proveedor(pid: int, datos: ProveedorEntrada, u: Usuario = Depends(requiere("financiera")),
                      db: Session = Depends(obtener_sesion)):
     p = db.get(Proveedor, pid)
     if not p:
@@ -167,57 +167,79 @@ def guardar_config(clave: str, valor: dict | list, u: Usuario = Depends(requiere
 # --- Tablero ----------------------------------------------------------------
 @router.get("/tablero")
 def tablero(u: Usuario = Depends(usuario_actual), db: Session = Depends(obtener_sesion)):
-    ve_todo = u.tiene("verificador", "compras", "aprobador", "tesoreria")
+    from ..modelos import Clase, Curso, MemoriaCompra
+    from .clases import curso_dict
+
+    ve_todo = u.tiene("financiera")
     reqs = db.scalars(select(Requerimiento)).all()
     if not ve_todo:
         reqs = [r for r in reqs if r.solicitante_id == u.id]
-    por_estado: dict[str, int] = {}
-    for r in reqs:
-        por_estado[r.estado] = por_estado.get(r.estado, 0) + 1
+    ordenes = db.scalars(select(OrdenCompra).order_by(OrdenCompra.creada_en.desc())).all()
+    if not ve_todo:
+        mios = {r.id for r in reqs}
+        ordenes = [o for o in ordenes if o.requerimiento_id in mios]
+    cursos = db.scalars(select(Curso).order_by(Curso.actualizado_en.desc())).all()
+    if not ve_todo:
+        cursos = [c for c in cursos if c.clase.profesor_id == u.id]
 
     tareas: list[dict] = []
-    def tarea(titulo: str, lista: list, tipo: str):
-        if lista:
-            tareas.append({"titulo": titulo, "tipo": tipo, "elementos": lista[:8], "total": len(lista)})
 
-    if u.tiene("verificador"):
-        tarea("Requerimientos por verificar", [req_resumen(r) for r in reqs if r.estado == "pendiente_verificacion"], "req")
-    if u.tiene("compras"):
-        tarea("Estudios listos para revisar", [req_resumen(r) for r in reqs if r.estado == "estudio_listo"], "req")
-    ordenes = db.scalars(select(OrdenCompra).order_by(OrdenCompra.creada_en.desc())).all()
-    if u.tiene("aprobador"):
-        tarea("Órdenes por aprobar", [oc_resumen(o) for o in ordenes if o.estado == "pendiente_aprobacion"], "oc")
-    if u.tiene("tesoreria"):
-        tarea("Órdenes por pagar", [oc_resumen(o) for o in ordenes if o.estado == "aprobada"], "oc")
-        tarea("Pedidos por recibir", [oc_resumen(o) for o in ordenes if o.estado == "pagada"], "oc")
-    propios = [r for r in reqs if r.solicitante_id == u.id and r.estado in ("borrador", "rechazado")]
-    tarea("Mis borradores y rechazados", [req_resumen(r) for r in propios], "req")
+    def tarea(clave: str, titulo: str, lista: list, tipo: str):
+        if lista:
+            tareas.append({"clave": clave, "titulo": titulo, "tipo": tipo, "elementos": lista[:8], "total": len(lista)})
+
+    if ve_todo:
+        tarea("aprobar", "Órdenes por aprobar", [oc_resumen(o) for o in ordenes if o.estado == "pendiente_aprobacion"], "oc")
+        tarea("ayuda", "El agente necesita ayuda", [req_resumen(r) for r in reqs if r.estado == "estudio_listo"], "req")
+        tarea("pagar", "Por pagar", [oc_resumen(o) for o in ordenes if o.estado == "aprobada"], "oc")
+        tarea("recibir", "Por recibir", [oc_resumen(o) for o in ordenes if o.estado == "pagada"], "oc")
+    tarea("conversar", "Conversaciones esperando al profesor",
+          [curso_dict(c) for c in cursos if c.estado == "conversando"], "curso")
+    tarea("borradores", "Mis borradores", [req_resumen(r) for r in reqs if r.solicitante_id == u.id
+                                           and r.estado in ("borrador", "rechazado")], "req")
 
     inicio_mes = datetime.now(timezone.utc).replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+    aware = lambda d: d if d.tzinfo else d.replace(tzinfo=timezone.utc)  # noqa: E731
     aprobadas_mes = [o for o in ordenes if o.estado in ("aprobada", "pagada", "recibida") and o.aprobada_en
-                     and (o.aprobada_en if o.aprobada_en.tzinfo else o.aprobada_en.replace(tzinfo=timezone.utc)) >= inicio_mes]
+                     and aware(o.aprobada_en) >= inicio_mes]
     estudios = db.scalars(select(EstudioMercado).where(EstudioMercado.estado == "listo")
-                          .order_by(EstudioMercado.terminado_en.desc()).limit(30)).all()
+                          .order_by(EstudioMercado.terminado_en.desc()).limit(50)).all()
     duraciones = [(e.terminado_en - e.iniciado_en).total_seconds() for e in estudios if e.terminado_en and e.iniciado_en]
-    ahorro = 0.0
+    ahorro, items_cotizados, por_memoria = 0.0, 0, 0
     for e in estudios:
         for datos in (e.resultado or {}).values():
-            a = (datos.get("estadisticas") or {}).get("ahorro_vs_mediana") if isinstance(datos, dict) else None
+            if not isinstance(datos, dict):
+                continue
+            items_cotizados += 1
+            a = (datos.get("estadisticas") or {}).get("ahorro_vs_mediana")
             if a and a > 0:
                 ahorro += a
-    actividad = db.scalars(select(Evento).where(Evento.entidad.in_(["requerimiento", "orden"]))
-                           .order_by(Evento.creado_en.desc()).limit(15)).all()
+            if any("Proveedor habitual" in x for x in (datos.get("alertas") or []) + [datos.get("justificacion") or ""]):
+                por_memoria += 1
+    pendientes = [o for o in ordenes if o.estado == "pendiente_aprobacion"]
+    actividad = db.scalars(select(Evento).where(Evento.entidad.in_(["requerimiento", "orden", "curso", "clase", "memoria"]))
+                           .order_by(Evento.creado_en.desc()).limit(40)).all()
     visibles_req = {r.id for r in reqs}
+    visibles_curso = {c.id for c in cursos}
     return {
-        "por_estado": por_estado, "total_requerimientos": len(reqs), "tareas": tareas,
-        "comprometido_mes": sum(o.total_pagar for o in aprobadas_mes), "ordenes_mes": len(aprobadas_mes),
-        "duracion_media_estudio_s": sum(duraciones) / len(duraciones) if duraciones else None,
-        "ahorro_estimado": ahorro,
+        "kpis": {
+            "por_aprobar": len(pendientes), "por_aprobar_valor": sum(o.total_pagar for o in pendientes),
+            "comprometido_mes": sum(o.total_pagar for o in aprobadas_mes), "ordenes_mes": len(aprobadas_mes),
+            "conversaciones": sum(1 for c in cursos if c.estado == "conversando"),
+            "cotizando": sum(1 for r in reqs if r.estado == "en_estudio"),
+            "ahorro_estimado": ahorro, "items_cotizados": items_cotizados, "por_memoria": por_memoria,
+            "duracion_media_estudio_s": sum(duraciones) / len(duraciones) if duraciones else None,
+            "memoria": db.scalar(select(func.count()).select_from(MemoriaCompra)) or 0,
+            "clases": db.scalar(select(func.count()).select_from(Clase).where(Clase.activa.is_(True))) or 0,
+        },
+        "periodo": servicios.config(db, "academico").get("periodo_actual"),
+        "tareas": tareas,
         "en_estudio": [req_resumen(r) for r in reqs if r.estado == "en_estudio"],
         "actividad": [{"accion": e.accion, "detalle": e.detalle, "fecha": e.creado_en.isoformat(),
                        "usuario": e.usuario.nombre if e.usuario else "Agente", "entidad": e.entidad,
                        "entidad_id": e.entidad_id} for e in actividad
-                      if ve_todo or (e.entidad == "requerimiento" and e.entidad_id in visibles_req)][:12],
+                      if ve_todo or (e.entidad == "requerimiento" and e.entidad_id in visibles_req)
+                      or (e.entidad == "curso" and e.entidad_id in visibles_curso)][:14],
     }
 
 

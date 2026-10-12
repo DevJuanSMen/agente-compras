@@ -77,6 +77,13 @@ def notificar(db: Session, usuarios: list[Usuario], titulo: str, mensaje: str = 
                          daemon=True).start()
 
 
+def agente(db: Session) -> Usuario:
+    """Usuario de sistema con el que firma el agente lo que hace solo."""
+    from .semilla import EMAIL_AGENTE
+
+    return db.scalar(select(Usuario).where(Usuario.email == EMAIL_AGENTE))
+
+
 def usuarios_con_rol(db: Session, rol: str) -> list[Usuario]:
     todos = db.scalars(select(Usuario).where(Usuario.activo.is_(True))).all()
     return [u for u in todos if rol in (u.roles or [])]

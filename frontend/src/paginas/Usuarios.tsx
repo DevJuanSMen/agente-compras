@@ -21,11 +21,11 @@ export function Usuarios() {
 
   return (
     <>
-      <EncabezadoPagina titulo="Usuarios y roles" subtitulo="Cada persona puede tener varios roles. Los roles siguen el flujograma de compras."
+      <EncabezadoPagina titulo="Usuarios y roles" subtitulo="Dos roles de trabajo: quien pide (docentes y solicitantes) y financiera, que aprueba el dinero. El resto lo hace el agente."
         acciones={<Boton icono={<Plus className="size-4" />} onClick={() => setEditando({ roles: ['solicitante'], activo: true, notificar_correo: true })}>Nuevo usuario</Boton>} />
       {cat && (
         <div className="mb-4 grid gap-2 text-xs sm:grid-cols-2 lg:grid-cols-3">
-          {Object.entries(cat.roles).map(([k, v]) => <div key={k} className="rounded-lg border border-slate-200 bg-white px-3 py-2"><b>{NOMBRE_ROL[k]}</b>: <span className="text-slate-600">{v}</span></div>)}
+          {Object.entries(cat.roles).map(([k, v]) => <div key={k} className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2"><b>{NOMBRE_ROL[k]}</b>: <span className="text-slate-600">{v}</span></div>)}
         </div>
       )}
       <Tarjeta sinPadding>
@@ -54,7 +54,7 @@ export function Usuarios() {
 }
 
 function ModalUsuario({ u, areas, alCerrar, alHecho }: { u: Partial<Usuario>; areas: string[]; alCerrar: () => void; alHecho: () => void }) {
-  const [f, setF] = useState({ nombre: u.nombre ?? '', email: u.email ?? '', cargo: u.cargo ?? '', area: u.area ?? '', roles: u.roles ?? [], activo: u.activo ?? true, notificar_correo: u.notificar_correo ?? true })
+  const [f, setF] = useState({ nombre: u.nombre ?? '', email: u.email ?? '', cargo: u.cargo ?? '', area: u.area ?? '', roles: u.roles ?? [], activo: u.activo ?? true, notificar_correo: u.notificar_correo ?? true, whatsapp: u.whatsapp ?? '' })
   const [cargando, setCargando] = useState(false)
   const alternar = (r: Rol) => setF({ ...f, roles: f.roles.includes(r) ? f.roles.filter((x) => x !== r) : [...f.roles, r] })
   const guardar = async () => {
@@ -75,6 +75,9 @@ function ModalUsuario({ u, areas, alCerrar, alHecho }: { u: Partial<Usuario>; ar
         <Campo etiqueta="Cargo"><input className="entrada" value={f.cargo} onChange={(e) => setF({ ...f, cargo: e.target.value })} /></Campo>
         <Campo etiqueta="Área"><input className="entrada" list="areas-u" value={f.area} onChange={(e) => setF({ ...f, area: e.target.value })} />
           <datalist id="areas-u">{areas.map((a) => <option key={a} value={a} />)}</datalist></Campo>
+        <Campo etiqueta="WhatsApp" ayuda="Para que el agente le escriba a los profesores (cuando se active)" className="sm:col-span-2">
+          <input className="entrada" inputMode="tel" placeholder="+57 300 000 0000" value={f.whatsapp} onChange={(e) => setF({ ...f, whatsapp: e.target.value })} />
+        </Campo>
       </div>
       <div className="mt-4">
         <span className="etiqueta">Roles</span>

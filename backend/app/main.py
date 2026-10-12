@@ -12,7 +12,7 @@ from fastapi.staticfiles import StaticFiles
 from . import VERSION
 from .ajustes import DIR_FRONTEND
 from .bd import Base, Sesion, motor
-from .routers import general, ordenes, requerimientos, usuarios
+from .routers import clases, general, memoria, ordenes, requerimientos, usuarios
 from .semilla import sembrar
 from .trabajador import trabajador
 
@@ -34,7 +34,7 @@ app = FastAPI(title="Agente de Compras UPARSISTEM", version=VERSION, lifespan=ci
 app.add_middleware(CORSMiddleware, allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"],
                    allow_methods=["*"], allow_headers=["*"])
 
-for r in (usuarios.router, requerimientos.router, ordenes.router, general.router):
+for r in (usuarios.router, requerimientos.router, ordenes.router, general.router, clases.router, memoria.router):
     app.include_router(r)
 
 

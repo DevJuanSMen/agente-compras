@@ -43,7 +43,7 @@ export function Facturas() {
                     <td className="whitespace-nowrap text-right font-semibold">{pesos(f.total_pagar)}</td>
                     <td className="whitespace-nowrap text-right">
                       <a href={urlDescarga(`/facturas/${f.id}/pdf`)} target="_blank" rel="noreferrer" className="mr-2 text-sm text-marca-700 hover:underline">PDF</a>
-                      {tiene('tesoreria', 'compras') && <button onClick={() => setEditando(f)} className="text-slate-500 hover:text-marca-700" title="Asociar factura del proveedor"><Paperclip className="inline size-4" /></button>}
+                      {tiene('financiera') && <button onClick={() => setEditando(f)} className="text-slate-500 hover:text-marca-700" title="Asociar factura del proveedor"><Paperclip className="inline size-4" /></button>}
                     </td>
                   </tr>
                 ))}

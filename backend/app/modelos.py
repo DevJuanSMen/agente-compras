@@ -36,13 +36,10 @@ class FechaUTC(TypeDecorator):
 
 
 # --- Roles -----------------------------------------------------------------
-# Derivados del flujograma de compras. Un usuario puede tener varios.
+# v2: el agente hace el trabajo de compras; las personas solo piden y aprueban.
 ROLES = {
-    "solicitante": "Solicitante (crea requerimientos)",
-    "verificador": "Verificador de área (aprueba la solicitud)",
-    "compras": "Compras (revisa cotizaciones y genera órdenes)",
-    "aprobador": "Aprobador financiero (aprueba el pago)",
-    "tesoreria": "Tesorería / contabilidad (pago, factura y recepción)",
+    "solicitante": "Solicitante / docente (pide compras y conversa con el agente)",
+    "financiera": "Financiera (aprueba el gasto, pago y recepción)",
     "admin": "Administrador del sistema",
 }
 
@@ -59,6 +56,7 @@ class Usuario(Base):
     activo: Mapped[bool] = mapped_column(Boolean, default=True)
     debe_cambiar_clave: Mapped[bool] = mapped_column(Boolean, default=True)
     notificar_correo: Mapped[bool] = mapped_column(Boolean, default=True)
+    whatsapp: Mapped[str] = mapped_column(String(30), default="")
     creado_en: Mapped[datetime] = mapped_column(FechaUTC(), default=ahora)
 
     def tiene(self, *roles: str) -> bool:
@@ -70,9 +68,9 @@ ESTADOS_REQ = {
     "borrador": "Borrador",
     "pendiente_verificacion": "Pendiente de verificación del área",
     "rechazado": "Rechazado",
-    "en_estudio": "Estudio de mercado en curso",
-    "estudio_listo": "Estudio listo - revisión de compras",
-    "en_aprobacion": "Orden(es) en aprobación de pago",
+    "en_estudio": "El agente está cotizando",
+    "estudio_listo": "Cotizado - falta elegir opciones",
+    "en_aprobacion": "Esperando aprobación de financiera",
     "aprobado": "Aprobado - en compra",
     "cerrado": "Recibido y cerrado",
     "cancelado": "Cancelado",
@@ -93,6 +91,11 @@ class Requerimiento(Base):
     prioridad: Mapped[str] = mapped_column(String(20), default="normal")
     justificacion: Mapped[str] = mapped_column(Text, default="")
     estado: Mapped[str] = mapped_column(String(40), default="borrador", index=True)
+
+    # "manual" (fuera de clases) o "clase" (lo armo el agente desde la guia)
+    origen: Mapped[str] = mapped_column(String(20), default="manual")
+    curso_id: Mapped[Optional[int]] = mapped_column(ForeignKey("cursos.id"), nullable=True)
+    documento: Mapped[str] = mapped_column(String(300), default="")  # archivo del que se extrajo
 
     fuentes: Mapped[list] = mapped_column(JSON, default=list)
     sitios_extra: Mapped[list] = mapped_column(JSON, default=list)
@@ -128,7 +131,9 @@ class ItemRequerimiento(Base):
     # Eleccion de compras: copia congelada de la oferta (precio, tienda, URL,
     # verificacion). Se congela para que un re-estudio no cambie lo elegido.
     seleccion: Mapped[Optional[dict]] = mapped_column(JSON, nullable=True)
-    excluido: Mapped[bool] = mapped_column(Boolean, default=False)  # compras decide no comprarlo
+    excluido: Mapped[bool] = mapped_column(Boolean, default=False)  # no se compra
+    # Lo que el agente recordo de compras anteriores (proveedor habitual, precio).
+    memoria: Mapped[Optional[dict]] = mapped_column(JSON, nullable=True)
 
     requerimiento: Mapped[Requerimiento] = relationship(back_populates="items")
 
@@ -338,3 +343,140 @@ class Configuracion(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     clave: Mapped[str] = mapped_column(String(60))
     valor: Mapped[dict | list] = mapped_column(JSON)
+
+
+# --- Clases (v2) -------------------------------------------------------------
+class Clase(Base):
+    """Una clase o asignatura que consume materiales. Viene de Q10 o se crea a mano."""
+
+    __tablename__ = "clases"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    nombre: Mapped[str] = mapped_column(String(200))
+    programa: Mapped[str] = mapped_column(String(200), default="")
+    codigo_q10: Mapped[str] = mapped_column(String(60), default="")
+    profesor_id: Mapped[Optional[int]] = mapped_column(ForeignKey("usuarios.id"), nullable=True)
+    activa: Mapped[bool] = mapped_column(Boolean, default=True)
+    notas: Mapped[str] = mapped_column(Text, default="")
+    creado_en: Mapped[datetime] = mapped_column(FechaUTC(), default=ahora)
+
+    profesor: Mapped[Optional[Usuario]] = relationship()
+    guias: Mapped[list["GuiaClase"]] = relationship(back_populates="clase", cascade="all, delete-orphan",
+                                                     order_by="GuiaClase.creado_en")
+    materiales: Mapped[list["MaterialClase"]] = relationship(
+        back_populates="clase", cascade="all, delete-orphan", order_by="MaterialClase.orden")
+    cursos: Mapped[list["Curso"]] = relationship(back_populates="clase", cascade="all, delete-orphan",
+                                                 order_by="Curso.creado_en")
+
+
+class GuiaClase(Base):
+    """Guia o plan de clase de donde el agente saca los materiales."""
+
+    __tablename__ = "guias"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    clase_id: Mapped[int] = mapped_column(ForeignKey("clases.id", ondelete="CASCADE"))
+    nombre: Mapped[str] = mapped_column(String(300))
+    archivo: Mapped[str] = mapped_column(String(300), default="")
+    origen: Mapped[str] = mapped_column(String(20), default="subida")  # subida | q10
+    texto: Mapped[str] = mapped_column(Text, default="")
+    resumen: Mapped[str] = mapped_column(Text, default="")
+    creado_en: Mapped[datetime] = mapped_column(FechaUTC(), default=ahora)
+
+    clase: Mapped[Clase] = relationship(back_populates="guias")
+
+
+class MaterialClase(Base):
+    """Receta de la clase: lo que se gasta por estudiante. Se repite cada semestre."""
+
+    __tablename__ = "materiales_clase"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    clase_id: Mapped[int] = mapped_column(ForeignKey("clases.id", ondelete="CASCADE"))
+    orden: Mapped[int] = mapped_column(Integer, default=0)
+    descripcion: Mapped[str] = mapped_column(Text)
+    especificaciones: Mapped[str] = mapped_column(Text, default="")
+    unidad: Mapped[str] = mapped_column(String(30), default="UND")
+    por_estudiante: Mapped[float] = mapped_column(Float, default=1)
+    # Lo ultimo que aprobo el profesor: el agente aprende la proporcion real.
+    ultima_cantidad: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    ultimos_estudiantes: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    guia_id: Mapped[Optional[int]] = mapped_column(ForeignKey("guias.id", ondelete="SET NULL"), nullable=True)
+    actividad: Mapped[str] = mapped_column(String(300), default="")  # para que practica se usa
+    activo: Mapped[bool] = mapped_column(Boolean, default=True)
+
+    clase: Mapped[Clase] = relationship(back_populates="materiales")
+
+    @property
+    def proporcion(self) -> float:
+        if self.ultima_cantidad is not None and self.ultimos_estudiantes:
+            return self.ultima_cantidad / self.ultimos_estudiantes
+        return self.por_estudiante
+
+
+ESTADOS_CURSO = {
+    "preparando": "Preparando propuesta",
+    "conversando": "Conversando con el profesor",
+    "confirmado": "Confirmado por el profesor",
+    "en_compra": "Requerimiento en curso",
+    "cancelado": "Cancelado",
+}
+
+
+class Curso(Base):
+    """La clase en un semestre concreto: cuantos estudiantes y que se va a comprar."""
+
+    __tablename__ = "cursos"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    clase_id: Mapped[int] = mapped_column(ForeignKey("clases.id", ondelete="CASCADE"))
+    periodo: Mapped[str] = mapped_column(String(20), index=True)
+    estudiantes: Mapped[int] = mapped_column(Integer, default=0)
+    estado: Mapped[str] = mapped_column(String(20), default="preparando", index=True)
+    # Propuesta vigente: [{material_id, descripcion, unidad, cantidad, por_estudiante, ajustado}]
+    propuesta: Mapped[list] = mapped_column(JSON, default=list)
+    requerimiento_id: Mapped[Optional[int]] = mapped_column(ForeignKey("requerimientos.id"), nullable=True)
+    canal: Mapped[str] = mapped_column(String(20), default="web")  # web | whatsapp
+    creado_en: Mapped[datetime] = mapped_column(FechaUTC(), default=ahora)
+    actualizado_en: Mapped[datetime] = mapped_column(FechaUTC(), default=ahora, onupdate=ahora)
+
+    clase: Mapped[Clase] = relationship(back_populates="cursos")
+    mensajes: Mapped[list["Mensaje"]] = relationship(back_populates="curso", cascade="all, delete-orphan",
+                                                     order_by="Mensaje.id")
+
+
+class Mensaje(Base):
+    """Conversacion agente <-> profesor (web hoy, WhatsApp despues)."""
+
+    __tablename__ = "mensajes"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    curso_id: Mapped[int] = mapped_column(ForeignKey("cursos.id", ondelete="CASCADE"), index=True)
+    autor: Mapped[str] = mapped_column(String(20))  # agente | profesor | sistema
+    texto: Mapped[str] = mapped_column(Text)
+    canal: Mapped[str] = mapped_column(String(20), default="web")
+    datos: Mapped[dict] = mapped_column(JSON, default=dict)  # propuesta adjunta, intencion detectada
+    creado_en: Mapped[datetime] = mapped_column(FechaUTC(), default=ahora)
+
+    curso: Mapped[Curso] = relationship(back_populates="mensajes")
+
+
+# --- Memoria del agente (v2) -------------------------------------------------
+class MemoriaCompra(Base):
+    """Donde se compro cada cosa. Sale del historico que entrega UPARSISTEM y de
+    cada orden aprobada. Es lo que le permite al agente saber a donde ir."""
+
+    __tablename__ = "memoria_compras"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    descripcion: Mapped[str] = mapped_column(Text)
+    clave: Mapped[str] = mapped_column(String(300), index=True)  # descripcion normalizada
+    proveedor_id: Mapped[Optional[int]] = mapped_column(ForeignKey("proveedores.id"), nullable=True)
+    proveedor_nombre: Mapped[str] = mapped_column(String(200))
+    fuente: Mapped[str] = mapped_column(String(40), default="")  # clave del catalogo si es tienda en linea
+    url: Mapped[str] = mapped_column(String(600), default="")
+    precio_unitario: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    unidad: Mapped[str] = mapped_column(String(30), default="UND")
+    cantidad: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    fecha: Mapped[Optional[date]] = mapped_column(Date, nullable=True)
+    clase_id: Mapped[Optional[int]] = mapped_column(ForeignKey("clases.id", ondelete="SET NULL"), nullable=True)
+    programa: Mapped[str] = mapped_column(String(200), default="")
+    origen: Mapped[str] = mapped_column(String(20), default="historico")  # historico | compra | manual
+    referencia: Mapped[str] = mapped_column(String(120), default="")  # OC o archivo de origen
+    creado_en: Mapped[datetime] = mapped_column(FechaUTC(), default=ahora)
+
+    proveedor: Mapped[Optional[Proveedor]] = relationship()

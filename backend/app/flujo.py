@@ -1,14 +1,16 @@
-"""Reglas del proceso de compra (flujograma "V2 Proceso de compra e inventario").
+"""Reglas del proceso de compra (v2: el agente hace el trabajo de compras).
 
-    Solicitante crea el requerimiento (formato UPARSISTEM)
-      -> [opcional] Verificador del area aprueba la solicitud
-      -> El agente hace el estudio de mercado (segundo plano) y avisa
-      -> Compras revisa, elige opciones o pide re-cotizar, y genera las ordenes
+    El requerimiento llega de una clase (el profesor confirmo por chat la
+    propuesta del agente) o de un solicitante (fuera de clases)
+      -> El agente hace el estudio de mercado (segundo plano), con la memoria
+         de donde se compro antes cada cosa
+      -> El agente elige la opcion recomendada de cada item y genera las ordenes
          (una por proveedor), re-verificando cada precio en la tienda
-      -> Aprobador financiero aprueba o rechaza el pago de cada orden
-         (si el precio verificado es viejo, se vuelve a comprobar)
-      -> Al aprobarse, se genera la factura de la orden
-      -> Tesoreria registra el pago; se registra la recepcion -> cierre
+      -> Financiera aprueba o rechaza el pago de cada orden (si el precio
+         verificado es viejo, se vuelve a comprobar); puede cambiar opciones
+      -> Al aprobarse, se genera la factura, la orden pasa a la memoria y la
+         ruta de compra queda lista para quien compra
+      -> Financiera registra el pago y la recepcion -> cierre
 
 Todas las transiciones dejan rastro en la bitacora de auditoria.
 """
@@ -25,7 +27,7 @@ from sqlalchemy.orm import Session
 from agente_compras.mercado.estudio import verificar_oferta
 from agente_compras.mercado.modelos import Oferta
 
-from . import servicios
+from . import memoria, servicios
 from .calculos import recalcular
 from .modelos import (
     CotizacionManual, EstudioMercado, Factura, ItemRequerimiento, LineaOrden, OrdenCompra, Proveedor,
@@ -69,7 +71,7 @@ def enviar(db: Session, req: Requerimiento, usuario: Usuario) -> None:
     servicios.registrar(db, "requerimiento", req.id, usuario, "enviado")
     if servicios.config(db, "flujo").get("verificacion_area"):
         req.estado = "pendiente_verificacion"
-        servicios.notificar(db, servicios.usuarios_con_rol(db, "verificador"),
+        servicios.notificar(db, servicios.usuarios_con_rol(db, "financiera"),
                             f"Requerimiento por verificar: {req.consecutivo}",
                             f"{req.nombre_cargo} solicita {len(req.items)} ítem(s) para {req.area or req.destino}.",
                             _enlace(req), excluir=usuario)
@@ -178,6 +180,9 @@ def seleccionar(db: Session, req: Requerimiento, item: ItemRequerimiento, oferta
         raise HTTPException(404, "La opción no existe en el estudio vigente")
     if oferta.relevancia == "descartado":
         raise HTTPException(400, "Esa opción fue descartada por no corresponder a lo pedido")
+    if oferta.metodo == "historico" and not oferta.precio:
+        raise HTTPException(400, "Del proveedor habitual no hay precio de la última compra. Pídale "
+                                 "cotización y cárguela como cotización de proveedor.")
     if oferta.metodo == "buscador":
         raise HTTPException(400, "Esa opción no tiene precio verificable. Cárguela como cotización "
                                  "manual si el proveedor la confirma.")
@@ -198,7 +203,10 @@ def usar_recomendadas(db: Session, req: Requerimiento, usuario: Usuario) -> int:
         datos = (e.resultado or {}).get(str(item.id)) if e else None
         rec = (datos or {}).get("recomendada_id")
         if rec:
-            seleccionar(db, req, item, rec, usuario)
+            try:
+                seleccionar(db, req, item, rec, usuario)
+            except HTTPException:  # p. ej. proveedor habitual sin precio: queda por resolver
+                continue
             n += 1
     return n
 
@@ -233,16 +241,21 @@ def _verificar_seleccion(item: ItemRequerimiento) -> dict:
             "agotado": o.disponible is False or "cantidad insuficiente" in v.detalle.lower()}
 
 
+SIN_TIENDA = ("manual", "historico")
+
+
 def verificar_selecciones(items: list[ItemRequerimiento]) -> list[dict]:
-    a_verificar = [i for i in items if (i.seleccion or {}).get("metodo") != "manual"]
+    a_verificar = [i for i in items if (i.seleccion or {}).get("metodo") not in SIN_TIENDA]
     futuros = [VERIFICADOR.submit(_verificar_seleccion, i) for i in a_verificar]
     informes = [f.result(timeout=240) for f in futuros]
     for i in items:
-        if (i.seleccion or {}).get("metodo") == "manual":
+        if (i.seleccion or {}).get("metodo") in SIN_TIENDA:
             informes.append({"item_id": i.id, "oferta": i.seleccion, "ok": True, "cambio": False,
                              "agotado": False, "precio_antes": i.seleccion.get("precio"),
                              "precio_ahora": i.seleccion.get("precio"),
-                             "detalle": "Cotización formal del proveedor"})
+                             "detalle": "Cotización formal del proveedor"
+                             if i.seleccion.get("metodo") == "manual" else
+                             "Precio de la última compra al proveedor habitual"})
     return informes
 
 
@@ -284,7 +297,9 @@ def generar_ordenes(db: Session, req: Requerimiento, usuario: Usuario, *, forma_
     grupos: dict[str, list[ItemRequerimiento]] = {}
     for i in items:
         sel = i.seleccion
-        clave = f"{sel.get('fuente')}|{sel.get('tienda')}"
+        # Proveedores sin tienda en linea (cotizacion o memoria): una sola orden por proveedor.
+        clave = (f"local|{_normal(sel.get('tienda', '')).strip()}" if sel.get("fuente") in ("manual", "memoria")
+                 else f"{sel.get('fuente')}|{sel.get('tienda')}")
         grupos.setdefault(clave, []).append(i)
 
     creadas: list[OrdenCompra] = []
@@ -295,6 +310,10 @@ def generar_ordenes(db: Session, req: Requerimiento, usuario: Usuario, *, forma_
         if fuente == "manual":
             c = db.get(CotizacionManual, int(str(sel0["id"]).split("-")[1]))
             proveedor = db.get(Proveedor, c.proveedor_id) if c and c.proveedor_id else None
+        elif fuente == "memoria":
+            sku = str(sel0.get("sku") or "")
+            proveedor = db.get(Proveedor, int(sku[5:])) if sku.startswith("prov-") else None
+            proveedor = proveedor or memoria.buscar_proveedor(db, sel0.get("tienda", ""))
         else:
             proveedor = buscar_proveedor(db, sel0.get("tienda", ""), fuente)
         oc = OrdenCompra(
@@ -306,8 +325,8 @@ def generar_ordenes(db: Session, req: Requerimiento, usuario: Usuario, *, forma_
             proveedor_contacto=" · ".join(x for x in [
                 proveedor.direccion if proveedor else "", proveedor.ciudad if proveedor else "",
                 proveedor.telefono if proveedor else "", proveedor.email if proveedor else "",
-                sel0.get("dominio", "") if fuente != "manual" else ""] if x),
-            canal="proveedor_directo" if fuente == "manual" else "tienda_en_linea",
+                sel0.get("dominio", "") if fuente not in ("manual", "memoria") else ""] if x),
+            canal="proveedor_directo" if fuente in ("manual", "memoria") else "tienda_en_linea",
             forma_pago=forma_pago, observaciones=observaciones or req.destino or "",
             retefuente_pct=imp["retefuente_pct"], reteica_x_mil=imp["reteica_x_mil"],
             creada_por_id=usuario.id, verificada_en=_ahora(),
@@ -336,9 +355,9 @@ def generar_ordenes(db: Session, req: Requerimiento, usuario: Usuario, *, forma_
     servicios.registrar(db, "requerimiento", req.id, usuario, "ordenes_generadas", resumen.replace(",", "."))
     for o in creadas:
         servicios.registrar(db, "orden", o.id, usuario, "creada", f"{len(o.lineas)} línea(s)")
-    servicios.notificar(db, servicios.usuarios_con_rol(db, "aprobador"),
+    servicios.notificar(db, servicios.usuarios_con_rol(db, "financiera"),
                         f"Órdenes por aprobar: {req.consecutivo}",
-                        f"Compras generó {len(creadas)} orden(es) por un total de "
+                        f"El agente generó {len(creadas)} orden(es) por un total de "
                         f"${sum(o.total_pagar for o in creadas):,.0f}.".replace(",", "."),
                         "/ordenes?estado=pendiente_aprobacion", excluir=usuario)
     servicios.notificar(db, [req.solicitante], f"Su requerimiento {req.consecutivo} pasó a aprobación de pago",
@@ -349,7 +368,7 @@ def generar_ordenes(db: Session, req: Requerimiento, usuario: Usuario, *, forma_
 def reverificar_orden(db: Session, oc: OrdenCompra, usuario: Usuario | None) -> dict:
     items = []
     for l in oc.lineas:
-        if l.oferta and l.oferta.get("metodo") != "manual":
+        if l.oferta and l.oferta.get("metodo") not in SIN_TIENDA:
             tmp = ItemRequerimiento(id=l.id, descripcion=l.descripcion, seleccion=dict(l.oferta))
             items.append(tmp)
     informes = verificar_selecciones(items) if items else []
@@ -374,8 +393,8 @@ def reverificar_orden(db: Session, oc: OrdenCompra, usuario: Usuario | None) -> 
 def aprobar_orden(db: Session, oc: OrdenCompra, usuario: Usuario) -> Factura:
     exigir_estado(oc, "pendiente_aprobacion")
     if not (oc.proveedor_nit or "").strip():
-        raise HTTPException(409, "La orden no tiene NIT del proveedor. Compras debe completarlo (Ajustar) "
-                                 "antes de aprobar el pago.")
+        raise HTTPException(409, "La orden no tiene NIT del proveedor (no está en el listado de proveedores). "
+                                 "Complételo con Editar antes de aprobar el pago.")
     horas = float(servicios.config(db, "flujo").get("horas_validez_precio", 24))
     vencida = not oc.verificada_en or (_ahora() - _aware(oc.verificada_en)) > timedelta(hours=horas)
     if oc.canal == "tienda_en_linea" and (vencida or oc.precios_cambiaron):
@@ -396,10 +415,14 @@ def aprobar_orden(db: Session, oc: OrdenCompra, usuario: Usuario) -> Factura:
     activas = [o for o in req.ordenes if o.estado not in ("anulada", "rechazada")]
     if all(o.estado in ("aprobada", "pagada", "recibida") for o in activas):
         req.estado = "aprobado"
+        from .conversacion import avisar_aprobacion
+
+        avisar_aprobacion(db, req)
     db.flush()
+    memoria.aprender_de_orden(db, oc)
     servicios.registrar(db, "orden", oc.id, usuario, "aprobada", f"Factura {factura.numero}")
     servicios.registrar(db, "requerimiento", req.id, usuario, "orden_aprobada", oc.numero)
-    destinatarios = servicios.usuarios_con_rol(db, "tesoreria") + servicios.usuarios_con_rol(db, "compras") + [req.solicitante]
+    destinatarios = servicios.usuarios_con_rol(db, "financiera") + servicios.usuarios_con_rol(db, "financiera") + [req.solicitante]
     servicios.notificar(db, destinatarios, f"Orden {oc.numero} aprobada",
                         f"Pago aprobado por ${oc.total_pagar:,.0f} a {oc.proveedor_nombre}. "
                         f"Factura {factura.numero} generada.".replace(",", "."),
@@ -419,8 +442,8 @@ def rechazar_orden(db: Session, oc: OrdenCompra, usuario: Usuario, motivo: str) 
         req.estado = "estudio_listo"
     servicios.registrar(db, "orden", oc.id, usuario, "rechazada", motivo)
     servicios.registrar(db, "requerimiento", req.id, usuario, "orden_rechazada", f"{oc.numero}: {motivo}")
-    servicios.notificar(db, servicios.usuarios_con_rol(db, "compras"), f"Orden {oc.numero} rechazada",
-                        f"Motivo: {motivo}. Ajuste la cotización y genere una nueva orden.",
+    servicios.notificar(db, servicios.usuarios_con_rol(db, "financiera"), f"Orden {oc.numero} rechazada",
+                        f"Motivo: {motivo}. Cambie la opción de los ítems y vuelva a generar la orden.",
                         _enlace(req), tipo="error", excluir=usuario)
 
 
@@ -450,7 +473,7 @@ def registrar_pago(db: Session, oc: OrdenCompra, usuario: Usuario, referencia: s
         if f.estado == "pendiente_pago":
             f.estado = "pagada"
     servicios.registrar(db, "orden", oc.id, usuario, "pagada", referencia)
-    servicios.notificar(db, servicios.usuarios_con_rol(db, "compras") + [oc.requerimiento.solicitante],
+    servicios.notificar(db, servicios.usuarios_con_rol(db, "financiera") + [oc.requerimiento.solicitante],
                         f"Orden {oc.numero} pagada", f"Referencia: {referencia}", f"/ordenes/{oc.id}",
                         excluir=usuario)
 
@@ -468,18 +491,64 @@ def registrar_recepcion(db: Session, oc: OrdenCompra, usuario: Usuario, cumple: 
         if activas and all(o.estado == "recibida" for o in activas):
             req.estado = "cerrado"
             servicios.registrar(db, "requerimiento", req.id, usuario, "cerrado")
-        servicios.notificar(db, [req.solicitante] + servicios.usuarios_con_rol(db, "compras"),
+        servicios.notificar(db, [req.solicitante] + servicios.usuarios_con_rol(db, "financiera"),
                             f"Pedido recibido: {oc.numero}", notas or "Recibido a satisfacción.",
                             _enlace(req), tipo="exito", excluir=usuario)
     else:
         # "Inicio de devolucion, informar a contabilidad, gerencia y quien cotizo"
         oc.estado = "devolucion"
         servicios.registrar(db, "orden", oc.id, usuario, "devolucion", notas)
-        servicios.notificar(db, servicios.usuarios_con_rol(db, "compras") + servicios.usuarios_con_rol(db, "aprobador")
-                            + servicios.usuarios_con_rol(db, "tesoreria"),
+        servicios.notificar(db, servicios.usuarios_con_rol(db, "financiera") + servicios.usuarios_con_rol(db, "financiera")
+                            + servicios.usuarios_con_rol(db, "financiera"),
                             f"Devolución iniciada: {oc.numero}", notas, f"/ordenes/{oc.id}",
                             tipo="error", excluir=usuario)
 
 
 def _aware(d: datetime) -> datetime:
     return d if d.tzinfo else d.replace(tzinfo=timezone.utc)
+
+
+# ---------------------------------------------------------------------------
+# Autonomia (v2)
+# ---------------------------------------------------------------------------
+def completar_solo(db: Session, req: Requerimiento) -> dict:
+    """Despues del estudio: el agente elige lo recomendado y genera las ordenes.
+    Si algun item quedo sin opcion comprable, se detiene y avisa a financiera."""
+    agente = servicios.agente(db)
+    if req.estado != "estudio_listo" or agente is None:
+        return {"ok": False, "motivo": "estado"}
+    usar_recomendadas(db, req, agente)
+    faltan = [i for i in req.items if not i.excluido and not i.seleccion]
+    if faltan:
+        servicios.registrar(db, "requerimiento", req.id, agente, "agente_necesita_ayuda",
+                            "Sin opción comprable: " + "; ".join(i.descripcion[:60] for i in faltan))
+        servicios.notificar(db, servicios.usuarios_con_rol(db, "financiera"),
+                            f"El agente necesita ayuda con {req.consecutivo}",
+                            f"No encontró una opción comprable para {len(faltan)} ítem(s). Cargue una "
+                            "cotización de proveedor o exclúyalos, y genere las órdenes.",
+                            _enlace(req), tipo="error")
+        return {"ok": False, "motivo": "faltan", "items": [i.id for i in faltan]}
+    try:
+        r = generar_ordenes(db, req, agente, forma_pago="contado", observaciones="",
+                            confirmar_cambios=True)
+    except HTTPException as exc:
+        detalle = exc.detail if isinstance(exc.detail, str) else (exc.detail or {}).get("mensaje", "")
+        servicios.registrar(db, "requerimiento", req.id, agente, "agente_necesita_ayuda", str(detalle)[:500])
+        servicios.notificar(db, servicios.usuarios_con_rol(db, "financiera"),
+                            f"El agente no pudo generar las órdenes de {req.consecutivo}", str(detalle)[:300],
+                            _enlace(req), tipo="error")
+        return {"ok": False, "motivo": "ordenes", "detalle": detalle}
+    return {"ok": True, **r}
+
+
+def reabrir(db: Session, req: Requerimiento, usuario: Usuario) -> None:
+    """Financiera quiere cambiar opciones: se anulan las ordenes sin aprobar."""
+    exigir_estado(req, "en_aprobacion")
+    if any(o.estado in ("aprobada", "pagada", "recibida") for o in req.ordenes):
+        raise HTTPException(409, "Ya hay órdenes aprobadas; anúlelas una por una si hace falta")
+    for o in req.ordenes:
+        if o.estado == "pendiente_aprobacion":
+            o.estado = "anulada"
+            o.motivo_rechazo = "Reabierto por financiera para cambiar opciones"
+    req.estado = "estudio_listo"
+    servicios.registrar(db, "requerimiento", req.id, usuario, "reabierto", "Cambio de opciones")
