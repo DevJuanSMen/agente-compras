@@ -1,13 +1,13 @@
 import { useQueryClient } from '@tanstack/react-query'
 import {
   AlertTriangle, BadgeCheck, CheckCircle2, ChevronDown, ChevronRight, CircleSlash, ExternalLink, Info, Loader2,
-  Brain, Star, Trash2, TrendingDown, XCircle,
+  Brain, Handshake, Star, Trash2, TrendingDown, XCircle,
 } from 'lucide-react'
 import { useState } from 'react'
 import { toast } from 'sonner'
 import { api } from '../api'
 import type { LineaEstudio, Oferta, VistaEstudio } from '../tipos'
-import { fecha, hace, pesos, TEXTO_METODO } from '../util'
+import { fecha, hace, pesos, TEXTO_METODO, unidad } from '../util'
 import { Aviso, BarraProgreso, Boton, Etiqueta, Tarjeta } from './ui'
 
 type Filtro = 'validas' | 'relacionadas' | 'descartadas' | 'todas'
@@ -143,16 +143,17 @@ export function LineaEstudioTarjeta({ linea, n, rid, puedeElegir, puedeCotizar }
           {rec && (
             <div className="rounded-lg border border-marca-300 bg-marca-50 p-3">
               <div className="mb-1 flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-marca-800">
-                <Star className="size-3.5 fill-marca-500 text-marca-500" /> Recomendación del agente · mejor precio en relación a la calidad
+                <Star className="size-3.5 fill-marca-500 text-marca-500" /> Recomendación del agente · {rec.convenio ? 'proveedor con convenio' : 'mejor precio en relación a la calidad'} · usted elige
               </div>
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div className="min-w-0">
                   <p className="font-medium text-slate-900">{rec.tienda} — {rec.titulo}</p>
                   <p className="text-sm text-slate-600">
-                    {pesos(rec.precio)}{rec.unidades_paquete !== 1 && ` por paquete de ${rec.unidades_paquete}`} ·{' '}
-                    <b>{pesos(rec.precio_unitario)} por unidad</b> · {rec.paquetes_necesarios} × = <b>{pesos(rec.costo_total)}</b> para el pedido
+                    {pesos(rec.precio)}{rec.presentacion ? ` por ${rec.presentacion}` : rec.unidades_paquete !== 1 && ` por paquete de ${rec.unidades_paquete}`} ·{' '}
+                    <b>{pesos(rec.precio_unitario)} por {unidad(it.unidad, 1)}</b> · {rec.paquetes_necesarios} × = <b>{pesos(rec.costo_total)}</b> para el pedido
                   </p>
                   <SelloVerificacion o={rec} />
+                  {rec.convenio && <p className="mt-1 inline-flex items-center gap-1 text-xs text-amber-500"><Handshake className="size-3.5" /> Convenio: {rec.convenio}</p>}
                 </div>
                 <div className="flex gap-2">
                   {rec.url && <a href={rec.url} target="_blank" rel="noreferrer"><Boton variante="secundario" tamano="sm" icono={<ExternalLink className="size-3.5" />}>Ver en tienda</Boton></a>}
@@ -166,7 +167,7 @@ export function LineaEstudioTarjeta({ linea, n, rid, puedeElegir, puedeCotizar }
 
           <div className="grid gap-3 text-sm md:grid-cols-4">
             <Dato titulo="Opciones válidas" valor={`${est.ofertas_validas ?? 0} en ${est.tiendas ?? 0} tiendas`} />
-            <Dato titulo="Precio por unidad" valor={est.precio_unitario_min ? `${pesos(est.precio_unitario_min)} – ${pesos(est.precio_unitario_max)}` : '—'} />
+            <Dato titulo={`Precio por ${unidad(it.unidad, 1)}`} valor={est.precio_unitario_min ? `${pesos(est.precio_unitario_min)} – ${pesos(est.precio_unitario_max)}` : '—'} />
             <Dato titulo="Mediana del mercado" valor={pesos(est.precio_unitario_mediana)} />
             <Dato titulo="Ahorro vs. mediana" valor={est.ahorro_vs_mediana && est.ahorro_vs_mediana > 0 ? pesos(est.ahorro_vs_mediana) : '—'} resaltar />
           </div>
@@ -199,7 +200,7 @@ export function LineaEstudioTarjeta({ linea, n, rid, puedeElegir, puedeCotizar }
             <div className="overflow-x-auto rounded-lg border border-slate-200">
               <table className="tabla">
                 <thead>
-                  <tr><th>Tienda</th><th>Producto</th><th className="text-right">Precio</th><th className="text-right">$/unidad</th>
+                  <tr><th>Tienda</th><th>Producto</th><th className="text-right">Precio</th><th className="text-right">$/{unidad(it.unidad, 1)}</th>
                     <th className="text-right">Total pedido</th><th>Calif.</th><th>Verificación</th>{puedeElegir && <th />}</tr>
                 </thead>
                 <tbody>
@@ -208,8 +209,8 @@ export function LineaEstudioTarjeta({ linea, n, rid, puedeElegir, puedeCotizar }
                       accion={puedeElegir && !it.excluido ? (
                         seleccion === o.id
                           ? <Boton tamano="sm" variante="exito" onClick={() => elegir(null)} title="Quitar selección">Elegida</Boton>
-                          : o.relevancia === 'descartado' || o.metodo === 'buscador'
-                            ? <span className="text-[11px] text-slate-400" title={o.metodo === 'buscador' ? 'Precio no verificable' : 'No corresponde a lo pedido'}>No elegible</span>
+                          : o.relevancia === 'descartado' || o.metodo === 'buscador' || o.comparable === false
+                            ? <span className="text-[11px] text-slate-400" title={o.comparable === false ? 'No dice cuánto trae: cárguela como cotización de proveedor' : o.metodo === 'buscador' ? 'Precio no verificable' : 'No corresponde a lo pedido'}>No elegible</span>
                             : <Boton tamano="sm" variante="secundario" cargando={eligiendo === o.id} onClick={() => elegir(o.id)}>Elegir</Boton>
                       ) : null} />
                   ))}
@@ -286,6 +287,7 @@ function FilaOferta({ o, linea, elegida, accion }: { o: Oferta; linea: LineaEstu
         <div className="flex flex-wrap gap-1">
           {o.id === linea.recomendada_id && <Etiqueta color="verde"><Star className="size-3" />Recomendada</Etiqueta>}
           {o.id === linea.mas_barata_id && <Etiqueta color="azul"><TrendingDown className="size-3" />Más barata</Etiqueta>}
+          {o.convenio && <span title={o.convenio}><Etiqueta color="ambar"><Handshake className="size-3" />Convenio</Etiqueta></span>}
           {o.id === linea.mejor_calificada_id && <Etiqueta color="violeta">Mejor calificada</Etiqueta>}
           {o.relevancia === 'equivalente' && <Etiqueta>Equivalente</Etiqueta>}
           {o.metodo === 'manual' && <Etiqueta color="verde">Cotización formal</Etiqueta>}
@@ -299,7 +301,8 @@ function FilaOferta({ o, linea, elegida, accion }: { o: Oferta; linea: LineaEstu
       <td className="whitespace-nowrap text-right">
         {pesos(o.precio)}
         {o.precio_antes && <div className="text-[11px] text-slate-400 line-through">{pesos(o.precio_antes)}</div>}
-        {o.unidades_paquete !== 1 && <div className="text-[11px] text-slate-500">paquete x{o.unidades_paquete}</div>}
+        {o.presentacion ? <div className="text-[11px] text-slate-500">{o.presentacion}</div>
+          : o.unidades_paquete !== 1 && <div className="text-[11px] text-slate-500">paquete x{o.unidades_paquete}</div>}
       </td>
       <td className="whitespace-nowrap text-right font-medium">{pesos(o.precio_unitario)}</td>
       <td className="whitespace-nowrap text-right">{pesos(o.costo_total)}{o.paquetes_necesarios && o.unidades_paquete !== 1 ? <div className="text-[11px] text-slate-500">{o.paquetes_necesarios} paq.</div> : null}</td>

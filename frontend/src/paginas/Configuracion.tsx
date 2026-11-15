@@ -8,7 +8,7 @@ import type { Catalogos } from '../tipos'
 
 type Config = {
   empresa: Record<string, string>
-  flujo: { verificacion_area: boolean; horas_validez_precio: number; tolerancia_precio_pct: number; autonomo: boolean; umbral_habitual_pct: number }
+  flujo: { verificacion_area: boolean; horas_validez_precio: number; tolerancia_precio_pct: number; autonomo: boolean; elegir_solo: boolean; margen_preferido_pct: number; umbral_habitual_pct: number }
   academico: { periodo_actual: string; saludo: string }
   impuestos: { iva_pct: number; retefuente_pct: number; reteica_x_mil: number; base_minima_retencion: number }
   consecutivos: Record<string, string | number>
@@ -58,12 +58,16 @@ export function Configuracion() {
       <div className="grid gap-5 lg:grid-cols-2">
         <Tarjeta titulo="Autonomía del agente">
           <label className="flex items-start gap-2 text-sm">
-            <input type="checkbox" className="mt-0.5 size-4 accent-[#8dc63f]" checked={c.flujo.autonomo}
-              onChange={(e) => set('flujo', { ...c.flujo, autonomo: e.target.checked })} />
-            <span><b>Generar las órdenes solo</b> al terminar de cotizar, con la opción recomendada de cada ítem. Financiera solo aprueba.
-              Si está apagado, financiera elige las opciones y genera las órdenes.</span>
+            <input type="checkbox" className="mt-0.5 size-4 accent-[#8dc63f]" checked={c.flujo.elegir_solo}
+              onChange={(e) => set('flujo', { ...c.flujo, elegir_solo: e.target.checked })} />
+            <span><b>Elegir y generar las órdenes solo</b> al terminar de cotizar, con la opción recomendada de cada ítem.
+              Apagado (recomendado): el agente deja su recomendación y financiera elige, por ejemplo un proveedor con convenio.</span>
           </label>
           <div className="mt-3 grid gap-3 sm:grid-cols-2">
+            <Campo etiqueta="Recomendar un proveedor preferido (convenio) si no cuesta más de (%)"
+              ayuda="Ej. 20: un proveedor con pago a cuotas que cueste hasta 20 % más se recomienda por encima del más barato">
+              <input type="number" className="entrada" value={c.flujo.margen_preferido_pct} onChange={(e) => set('flujo', { ...c.flujo, margen_preferido_pct: Number(e.target.value) })} />
+            </Campo>
             <Campo etiqueta="Preferir al proveedor habitual salvo que otro sea más barato por más de (%)"
               ayuda="Ej. 15: si el habitual cuesta 15 % más que la mejor opción verificada, el agente cambia de proveedor">
               <input type="number" className="entrada" value={c.flujo.umbral_habitual_pct} onChange={(e) => set('flujo', { ...c.flujo, umbral_habitual_pct: Number(e.target.value) })} />

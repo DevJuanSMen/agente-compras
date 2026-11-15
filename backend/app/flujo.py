@@ -30,7 +30,7 @@ from agente_compras.mercado.modelos import Oferta
 from . import memoria, servicios
 from .calculos import recalcular
 from .modelos import (
-    CotizacionManual, EstudioMercado, Factura, ItemRequerimiento, LineaOrden, OrdenCompra, Proveedor,
+    RECIBIDAS, CotizacionManual, EstudioMercado, Factura, ItemRequerimiento, LineaOrden, OrdenCompra, Proveedor,
     Requerimiento, Usuario,
 )
 from .trabajador import VERIFICADOR
@@ -44,7 +44,7 @@ RAZON_SOCIAL = {
     "olimpica": "SUPERTIENDAS Y DROGUERIAS OLIMPICA", "panamericana": "PANAMERICANA LIBRERIA Y PAPELERIA",
     "alkosto": "COLOMBIANA DE COMERCIO", "ktronix": "COLOMBIANA DE COMERCIO",
     "alkomprar": "COLOMBIANA DE COMERCIO", "falabella": "FALABELLA DE COLOMBIA",
-    "homecenter": "SODIMAC COLOMBIA",
+    "homecenter": "SODIMAC COLOMBIA", "d1": "KOBA COLOMBIA", "tauro": "SOLUCIONES MAF",
 }
 
 
@@ -111,7 +111,7 @@ def iniciar_estudio(db: Session, req: Requerimiento, usuario: Usuario | None,
 def cancelar(db: Session, req: Requerimiento, usuario: Usuario, motivo: str) -> None:
     if req.estado in ("cerrado", "cancelado"):
         raise HTTPException(409, "El requerimiento ya está cerrado")
-    if any(o.estado in ("aprobada", "pagada", "recibida") for o in req.ordenes):
+    if any(o.estado in ("aprobada", "pagada", *RECIBIDAS) for o in req.ordenes):
         raise HTTPException(409, "Tiene órdenes aprobadas o pagadas; anúlelas primero")
     for o in req.ordenes:
         if o.estado == "pendiente_aprobacion":
@@ -138,7 +138,7 @@ def oferta_de_cotizacion(c: CotizacionManual, item: ItemRequerimiento) -> Oferta
     import math
 
     unidades = c.unidades_paquete or 1
-    paquetes = math.ceil(max(item.cantidad, 1) / unidades - 1e-9)
+    paquetes = math.ceil((item.cantidad if item.cantidad > 0 else 1) / unidades - 1e-9)
     o = Oferta(
         id=f"manual-{c.id}", fuente="manual", tienda=c.proveedor_nombre,
         titulo=c.descripcion or item.descripcion, precio=c.precio_unitario, metodo="manual",
@@ -165,7 +165,11 @@ def ofertas_item(db: Session, req: Requerimiento, item: ItemRequerimiento) -> li
     if datos and "ofertas" in datos:
         salida += [Oferta.model_validate(o) for o in datos["ofertas"]]
     for c in db.scalars(select(CotizacionManual).where(CotizacionManual.item_id == item.id)):
-        salida.append(oferta_de_cotizacion(c, item))
+        o = oferta_de_cotizacion(c, item)
+        prov = db.get(Proveedor, c.proveedor_id) if c.proveedor_id else None
+        if prov and prov.preferido:
+            o.convenio = f"{prov.nombre}: {prov.convenio or 'convenio con UPARSISTEM'}"
+        salida.append(o)
     return salida
 
 
@@ -186,6 +190,10 @@ def seleccionar(db: Session, req: Requerimiento, item: ItemRequerimiento, oferta
     if oferta.metodo == "buscador":
         raise HTTPException(400, "Esa opción no tiene precio verificable. Cárguela como cotización "
                                  "manual si el proveedor la confirma.")
+    if not oferta.comparable:
+        raise HTTPException(400, f"Esa opción no dice cuánto trae, así que no se puede calcular cuánto comprar para "
+                                 f"{item.cantidad:g} {item.unidad}. Confirme el peso o la medida con la tienda y "
+                                 "cárguela como cotización de proveedor.")
     item.seleccion = oferta.model_dump(mode="json")
     item.excluido = False
     servicios.registrar(db, "requerimiento", req.id, usuario, "opcion_seleccionada",
@@ -338,7 +346,9 @@ def generar_ordenes(db: Session, req: Requerimiento, usuario: Usuario, *, forma_
             paquetes = sel.get("paquetes_necesarios") or i.cantidad
             unidades = sel.get("unidades_paquete") or 1
             desc = i.descripcion.upper()
-            if unidades and unidades != 1:
+            if sel.get("presentacion"):
+                desc += f" (PRESENTACIÓN {sel['presentacion'].upper()})"
+            elif unidades and unidades != 1:
                 desc += f" (PRESENTACIÓN X{unidades:g})"
             oc.lineas.append(LineaOrden(
                 item_id=i.id, posicion=n, descripcion=desc[:500], cantidad=float(paquetes),
@@ -413,7 +423,7 @@ def aprobar_orden(db: Session, oc: OrdenCompra, usuario: Usuario) -> Factura:
     db.add(factura)
     req = oc.requerimiento
     activas = [o for o in req.ordenes if o.estado not in ("anulada", "rechazada")]
-    if all(o.estado in ("aprobada", "pagada", "recibida") for o in activas):
+    if all(o.estado in ("aprobada", "pagada", *RECIBIDAS) for o in activas):
         req.estado = "aprobado"
         from .conversacion import avisar_aprobacion
 
@@ -448,7 +458,7 @@ def rechazar_orden(db: Session, oc: OrdenCompra, usuario: Usuario, motivo: str) 
 
 
 def anular_orden(db: Session, oc: OrdenCompra, usuario: Usuario, motivo: str) -> None:
-    if oc.estado in ("pagada", "recibida", "anulada"):
+    if oc.estado in ("pagada", *RECIBIDAS, "anulada"):
         raise HTTPException(409, "No se puede anular una orden pagada, recibida o ya anulada")
     oc.estado = "anulada"
     oc.motivo_rechazo = motivo
@@ -456,14 +466,16 @@ def anular_orden(db: Session, oc: OrdenCompra, usuario: Usuario, motivo: str) ->
         f.estado = "anulada"
     req = oc.requerimiento
     if req.estado in ("en_aprobacion", "aprobado") and not any(
-            o.estado in ("pendiente_aprobacion", "aprobada", "pagada", "recibida") for o in req.ordenes if o.id != oc.id):
+            o.estado in ("pendiente_aprobacion", "aprobada", "pagada", *RECIBIDAS) for o in req.ordenes if o.id != oc.id):
         req.estado = "estudio_listo"
     servicios.registrar(db, "orden", oc.id, usuario, "anulada", motivo)
 
 
 def registrar_pago(db: Session, oc: OrdenCompra, usuario: Usuario, referencia: str, soporte: str) -> None:
-    exigir_estado(oc, "aprobada")
-    oc.estado = "pagada"
+    if not oc.por_pagar:
+        raise HTTPException(409, "Esta orden no está pendiente de pago")
+    if oc.estado == "aprobada":  # si ya se recibio, conserva el resultado de la recepcion
+        oc.estado = "pagada"
     oc.pagada_por_id = usuario.id
     oc.pagada_en = _ahora()
     oc.referencia_pago = referencia
@@ -478,22 +490,28 @@ def registrar_pago(db: Session, oc: OrdenCompra, usuario: Usuario, referencia: s
                         excluir=usuario)
 
 
-def registrar_recepcion(db: Session, oc: OrdenCompra, usuario: Usuario, cumple: bool, notas: str) -> None:
+def registrar_recepcion(db: Session, oc: OrdenCompra, usuario: Usuario, cumple: bool, notas: str,
+                        aceptar: bool = False) -> None:
+    """Tres salidas: cumple; no cumple pero se acepta (p. ej. por urgencia: el pedido se
+    queda y la novedad cuenta en el historial del proveedor); o no cumple y se devuelve."""
     exigir_estado(oc, "aprobada", "pagada", "devolucion")
     oc.recibida_por_id = usuario.id
     oc.recibida_en = _ahora()
     oc.notas_recepcion = notas
     req = oc.requerimiento
-    if cumple:
-        oc.estado = "recibida"
-        servicios.registrar(db, "orden", oc.id, usuario, "recibida", notas)
+    if cumple or aceptar:
+        oc.estado = "recibida" if cumple else "recibida_novedad"
+        servicios.registrar(db, "orden", oc.id, usuario, oc.estado, notas)
         activas = [o for o in req.ordenes if o.estado not in ("anulada", "rechazada")]
-        if activas and all(o.estado == "recibida" for o in activas):
+        if activas and all(o.estado in RECIBIDAS for o in activas):
             req.estado = "cerrado"
             servicios.registrar(db, "requerimiento", req.id, usuario, "cerrado")
+        if cumple:
+            titulo, mensaje, tipo = f"Pedido recibido: {oc.numero}", notas or "Recibido a satisfacción.", "exito"
+        else:
+            titulo, mensaje, tipo = f"Recibido con novedad: {oc.numero}", notas, "info"
         servicios.notificar(db, [req.solicitante] + servicios.usuarios_con_rol(db, "financiera"),
-                            f"Pedido recibido: {oc.numero}", notas or "Recibido a satisfacción.",
-                            _enlace(req), tipo="exito", excluir=usuario)
+                            titulo, mensaje, _enlace(req), tipo=tipo, excluir=usuario)
     else:
         # "Inicio de devolucion, informar a contabilidad, gerencia y quien cotizo"
         oc.estado = "devolucion"
@@ -544,7 +562,7 @@ def completar_solo(db: Session, req: Requerimiento) -> dict:
 def reabrir(db: Session, req: Requerimiento, usuario: Usuario) -> None:
     """Financiera quiere cambiar opciones: se anulan las ordenes sin aprobar."""
     exigir_estado(req, "en_aprobacion")
-    if any(o.estado in ("aprobada", "pagada", "recibida") for o in req.ordenes):
+    if any(o.estado in ("aprobada", "pagada", *RECIBIDAS) for o in req.ordenes):
         raise HTTPException(409, "Ya hay órdenes aprobadas; anúlelas una por una si hace falta")
     for o in req.ordenes:
         if o.estado == "pendiente_aprobacion":

@@ -6,6 +6,7 @@ import { useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { toast } from 'sonner'
 import { api, ErrorApi, urlDescarga } from '../api'
+import { useSesion } from '../auth'
 import logo from '../assets/logo.png'
 import { Aviso, Boton, Campo, Cargando, EncabezadoPagina, Insignia, Modal, Tarjeta } from '../componentes/ui'
 import type { InformeVerificacion, Orden, Proveedor } from '../tipos'
@@ -17,6 +18,7 @@ const n2 = (v: number) => v.toLocaleString('en-US', { minimumFractionDigits: 2, 
 export function DetalleOrden() {
   const { id } = useParams()
   const qc = useQueryClient()
+  const { tiene } = useSesion()
   const [modal, setModal] = useState<'' | 'rechazar' | 'anular' | 'pagar' | 'recibir' | 'editar'>('')
   const [informes, setInformes] = useState<InformeVerificacion[] | null>(null)
   const [ocupado, setOcupado] = useState('')
@@ -81,6 +83,7 @@ export function DetalleOrden() {
       {o.estado === 'rechazada' && <Aviso tipo="error" className="mb-4"><b>Rechazada:</b> {o.motivo_rechazo}</Aviso>}
       {o.estado === 'anulada' && <Aviso tipo="alerta" className="mb-4"><b>Anulada:</b> {o.motivo_rechazo}</Aviso>}
       {o.estado === 'devolucion' && <Aviso tipo="error" className="mb-4"><b>Devolución en curso:</b> {o.notas_recepcion}</Aviso>}
+      {o.estado === 'recibida_novedad' && <Aviso tipo="alerta" className="mb-4"><b>No cumplió con lo pedido, pero se aceptó:</b> {o.notas_recepcion}</Aviso>}
       {!o.proveedor_nit && o.estado === 'pendiente_aprobacion' && (
         <Aviso tipo="alerta" className="mb-4">El proveedor no tiene NIT registrado en el listado. Compras debe completarlo con <b>Ajustar</b> antes de la aprobación.</Aviso>
       )}
@@ -185,7 +188,9 @@ export function DetalleOrden() {
 
         <div className="space-y-5">
           <Tarjeta titulo="Proveedor">
-            <p className="font-medium">{o.proveedor_nombre}</p>
+            <p className="font-medium">{o.proveedor_id && tiene('financiera')
+              ? <Link className="text-marca-700 hover:underline" to={`/proveedores/${o.proveedor_id}`}>{o.proveedor_nombre}</Link>
+              : o.proveedor_nombre}</p>
             <p className="text-sm text-slate-600">NIT {o.proveedor_nit || '—'}</p>
             {o.proveedor_contacto && <p className="mt-1 text-xs text-slate-500">{o.proveedor_contacto}</p>}
             <p className="mt-2 text-xs text-slate-500">Canal: {o.canal === 'tienda_en_linea' ? 'Tienda en línea' : 'Proveedor directo (cotización formal)'} · Pago {o.forma_pago}</p>
@@ -222,7 +227,7 @@ export function DetalleOrden() {
       <ModalMotivo abierto={modal === 'anular'} alCerrar={() => setModal('')} titulo="Anular orden" boton="Anular"
         alConfirmar={(m) => hacer('/anular', { motivo: m }, 'Orden anulada')} />
       <ModalPago abierto={modal === 'pagar'} alCerrar={() => setModal('')} orden={o} alHecho={refrescar} />
-      <ModalRecepcion abierto={modal === 'recibir'} alCerrar={() => setModal('')} hacer={hacer} />
+      <ModalRecepcion abierto={modal === 'recibir'} alCerrar={() => setModal('')} hacer={hacer} responsabilidades={o.proveedor_responsabilidades} />
       <ModalEditar abierto={modal === 'editar'} alCerrar={() => setModal('')} orden={o} alHecho={refrescar} />
     </>
   )
@@ -258,26 +263,49 @@ function ModalPago({ abierto, alCerrar, orden, alHecho }: { abierto: boolean; al
   )
 }
 
-function ModalRecepcion({ abierto, alCerrar, hacer }: { abierto: boolean; alCerrar: () => void; hacer: (r: string, c?: unknown, m?: string) => Promise<boolean> }) {
+function ModalRecepcion({ abierto, alCerrar, hacer, responsabilidades }: { abierto: boolean; alCerrar: () => void; hacer: (r: string, c?: unknown, m?: string) => Promise<boolean>; responsabilidades: string[] }) {
   const [cumple, setCumple] = useState(true)
+  // Si no cumple hay que decidir a conciencia: nada viene marcado.
+  const [decision, setDecision] = useState<'' | 'aceptar' | 'devolver'>('')
   const [notas, setNotas] = useState('')
   const [cargando, setCargando] = useState(false)
+  const listo = cumple || (decision !== '' && notas.trim().length > 0)
+  const boton = cumple ? 'Confirmar recepción' : decision === 'aceptar' ? 'Aceptar con novedad' : decision === 'devolver' ? 'Iniciar devolución' : 'Elija qué se hace'
+  const mensaje = cumple ? 'Recibido a satisfacción' : decision === 'aceptar' ? 'Recibido con novedad' : 'Devolución iniciada'
   return (
     <Modal abierto={abierto} alCerrar={alCerrar} titulo="Recepción del pedido" pie={<>
       <Boton variante="secundario" onClick={alCerrar}>Cancelar</Boton>
-      <Boton variante={cumple ? 'exito' : 'peligro'} cargando={cargando} onClick={async () => {
+      <Boton variante={cumple ? 'exito' : decision === 'devolver' ? 'peligro' : 'primario'} cargando={cargando} disabled={!listo} onClick={async () => {
         setCargando(true)
-        const ok = await hacer('/recepcion', { cumple, notas }, cumple ? 'Recibido a satisfacción' : 'Devolución iniciada')
+        const ok = await hacer('/recepcion', { cumple, aceptar: !cumple && decision === 'aceptar', notas }, mensaje)
         setCargando(false)
         if (ok) alCerrar()
-      }}>{cumple ? 'Confirmar recepción' : 'Iniciar devolución'}</Boton>
+      }}>{boton}</Boton>
     </>}>
       <p className="mb-3 text-sm text-slate-600">Compare el elemento recibido con la factura y con el requerimiento.</p>
+      {responsabilidades.length > 0 && (
+        <div className="mb-3 rounded-lg border border-slate-200 p-3 text-sm">
+          <b className="text-xs">Responsabilidades de este proveedor</b>
+          <ul className="mt-1 list-disc space-y-0.5 pl-4 text-xs text-slate-600">{responsabilidades.map((r) => <li key={r}>{r}</li>)}</ul>
+        </div>
+      )}
       <div className="mb-3 flex gap-2">
         <button onClick={() => setCumple(true)} className={`flex-1 rounded-lg border p-3 text-sm ${cumple ? 'border-emerald-400 bg-emerald-50' : 'border-slate-200'}`}>Cumple</button>
         <button onClick={() => setCumple(false)} className={`flex-1 rounded-lg border p-3 text-sm ${!cumple ? 'border-red-400 bg-red-50' : 'border-slate-200'}`}>No cumple</button>
       </div>
-      <Campo etiqueta={cumple ? 'Notas (opcional)' : 'Qué no cumple *'}><textarea className="entrada" rows={3} value={notas} onChange={(e) => setNotas(e.target.value)} /></Campo>
+      {!cumple && (
+        <div className="mb-3 grid gap-2 sm:grid-cols-2">
+          <button onClick={() => setDecision('aceptar')} className={`rounded-lg border p-3 text-left text-sm ${decision === 'aceptar' ? 'border-amber-400 bg-amber-50' : 'border-slate-200'}`}>
+            <b>Se acepta de todas formas</b>
+            <span className="mt-0.5 block text-xs text-slate-500">Por urgencia el pedido se queda. La novedad queda en el historial del proveedor.</span>
+          </button>
+          <button onClick={() => setDecision('devolver')} className={`rounded-lg border p-3 text-left text-sm ${decision === 'devolver' ? 'border-red-400 bg-red-50' : 'border-slate-200'}`}>
+            <b>Se devuelve</b>
+            <span className="mt-0.5 block text-xs text-slate-500">Se inicia la devolución al proveedor.</span>
+          </button>
+        </div>
+      )}
+      <Campo etiqueta={cumple ? 'Notas (opcional)' : decision === 'aceptar' ? 'Qué no cumple y por qué se acepta *' : 'Qué no cumple *'}><textarea className="entrada" rows={3} value={notas} onChange={(e) => setNotas(e.target.value)} /></Campo>
     </Modal>
   )
 }

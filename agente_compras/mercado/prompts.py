@@ -65,8 +65,14 @@ Para CADA producto devuelves:
 - unidades_paquete: cuantas UNIDADES DEL PEDIDO trae ese producto. Si el pedido
   es por unidad y el producto es "Lapiceros x 10", son 10. Si el pedido es
   "resma" y el producto es "Resma 500 hojas", es 1. Si es "caja x 10 resmas",
-  son 10. Si no se puede saber, 1.
+  son 10. Si no se puede saber, 1. No conviertas pesos ni volumenes: eso lo hace
+  el sistema con el titulo. Tampoco supongas pesos que el titulo no diga.
 - motivo: una frase corta y concreta.
+
+El tamano del empaque no cambia la relevancia: si se pide por kg, litro, metro o
+caja, un producto de 500 g, 300 ml o 2 cajas sigue siendo "exacto" o "equivalente",
+porque el sistema calcula cuantos hay que comprar. Solo cuenta si el pedido exige
+ese tamano en sus atributos clave.
 
 Si el comprador indico marca preferida y no acepta equivalentes, otra marca es
 "relacionado" como maximo. Un precio absurdamente bajo para lo pedido suele

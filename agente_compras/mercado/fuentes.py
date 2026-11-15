@@ -15,6 +15,7 @@ Plataformas cubiertas sin API key (comprobado contra los sitios reales):
     VTEX      Exito, Carulla, Olimpica, Panamericana, Easy, Jumbo, Metro, Pepeganga
     Algolia   Alkosto, Ktronix, Alkomprar (indice publico que usa su buscador)
     Falabella Falabella, Homecenter (datos de la pagina de resultados)
+    Woo       Papeleria Tauro (API de la tienda, con precio por variante)
     Woo/Shopify/VTEX autodetectados para cualquier dominio que escriba el usuario
     Web       cualquier sitio: buscador + marcado schema.org + navegador real
 
@@ -24,10 +25,12 @@ entran como referencia del buscador, marcados como NO verificables.
 """
 from __future__ import annotations
 
+import html
 import json
 import os
 import re
 import threading
+import unicodedata
 from dataclasses import dataclass
 from typing import Callable
 from urllib.parse import quote, urljoin, urlparse
@@ -125,6 +128,14 @@ def verificar_en_pagina(oferta: Oferta, usar_navegador: bool = True) -> Verifica
 # ---------------------------------------------------------------------------
 # VTEX
 # ---------------------------------------------------------------------------
+def _medida_vtex(item: dict) -> str:
+    """Productos por peso: VTEX cobra por unitMultiplier x measurementUnit (0.5 kg)."""
+    unidad = (item.get("measurementUnit") or "").strip().lower()
+    if not unidad or unidad in ("un", "und", "unidad"):
+        return ""
+    return f"{item.get('unitMultiplier') or 1:g} {unidad}"
+
+
 @dataclass
 class FuenteVtex(Fuente):
     tipo = "vtex"
@@ -167,6 +178,7 @@ class FuenteVtex(Fuente):
                 disponible=disponible,
                 stock=co.get("AvailableQuantity"),
                 metodo="api_tienda",
+                medida_tienda=_medida_vtex(item),
                 notas=[f"Vendido por {vendedor.get('sellerName')}"]
                 if vendedor.get("sellerId") not in (None, "1") else [],
             ))
@@ -419,43 +431,159 @@ class FuenteWoo(Fuente):
     tipo = "woocommerce"
 
     def buscar(self, consulta: str, n: int = 6, progreso: Progreso = _nada) -> list[Oferta]:
-        r = red.get(f"{self.base}/wp-json/wc/store/v1/products",
-                    params={"search": consulta, "per_page": n})
-        if r.status_code != 200:
-            raise red.ErrorRed(f"HTTP {r.status_code}")
-        ofertas = []
-        for p in r.json()[:n]:
-            pr = p.get("prices") or {}
-            div = 10 ** int(pr.get("currency_minor_unit") or 0)
-            precio = _num(pr.get("price"))
-            normal = _num(pr.get("regular_price"))
-            imgs = p.get("images") or []
-            ofertas.append(self._oferta(
-                url=p.get("permalink") or "", titulo=_sin_html(p.get("name") or ""),
-                sku=str(p.get("id") or ""), vendedor=self.nombre,
-                imagen=imgs[0].get("src", "") if imgs else "",
-                precio=precio / div if precio else None,
-                precio_antes=normal / div if normal and precio and normal > precio else None,
-                moneda=pr.get("currency_code") or "COP",
-                disponible=p.get("is_in_stock"),
-                calificacion=_num(p.get("average_rating")) or None,
-                resenas=p.get("review_count") or None,
-                metodo="api_tienda",
-            ))
-        return [o for o in ofertas if o.precio]
+        productos: list[dict] = []
+        for intento in _intentos_woo(consulta):
+            # Mas de los necesarios: muchos se van por el filtro de vigentes. Por
+            # popularidad, porque el orden por defecto trae primero lo ultimo cargado.
+            r = red.get(f"{self.base}/wp-json/wc/store/v1/products",
+                        params={"search": intento, "per_page": min(max(n * 4, 24), 100), "orderby": "popularity"})
+            if r.status_code != 200:
+                raise red.ErrorRed(f"HTTP {r.status_code}")
+            productos = [p for p in r.json() if _woo_vigente(p)]
+            if productos:
+                palabra = _plano_woo(intento).split()[0]
+                productos.sort(key=lambda p: not _plano_woo(_sin_html(p.get("name") or "")).startswith(palabra))
+                break
+        productos = productos[:n * 2]
+        variantes = self._variantes([p["id"] for p in productos if p.get("type") == "variable"])
+
+        ofertas: list[Oferta] = []
+        tomados = 0
+        for p in productos:
+            if tomados >= n:
+                break
+            if p.get("type") == "variable":
+                nuevas = self._ofertas_variantes(p, variantes.get(p["id"], []))
+            else:
+                nuevas = [self._oferta_woo(p, _sin_html(p.get("name") or ""))]
+            nuevas = [o for o in nuevas if o.precio]
+            ofertas += nuevas
+            tomados += 1 if nuevas else 0
+        return ofertas
+
+    def _variantes(self, padres: list) -> dict:
+        """Todas las variantes de una vez: el precio del producto es solo el minimo."""
+        por_padre: dict = {}
+        if not padres:
+            return por_padre
+        for pagina in range(1, 4):
+            r = red.get(f"{self.base}/wp-json/wc/store/v1/products",
+                        params={"type": "variation", "parent[]": padres, "per_page": 100, "page": pagina})
+            if r.status_code != 200:
+                break
+            filas = r.json()
+            for v in filas:
+                if _woo_vigente(v):
+                    por_padre.setdefault(v.get("parent"), []).append(v)
+            if len(filas) < 100:
+                break
+        return por_padre
+
+    def _ofertas_variantes(self, p: dict, variantes: list[dict]) -> list[Oferta]:
+        """Una oferta por cada precio distinto. Sin variantes a la venta no hay oferta:
+        la tienda deja publicados productos viejos, con precios que ya no existen."""
+        nombre = _sin_html(p.get("name") or "")
+        grupos: dict[float, list[dict]] = {}
+        for v in variantes:
+            precio = _precio_woo(v)[0]
+            if precio:
+                grupos.setdefault(precio, []).append(v)
+        if not grupos:
+            return []
+        minimo = min(grupos)
+        salida = []
+        for precio, grupo in sorted(grupos.items()):
+            o = self._oferta_woo(grupo[0], f"{nombre} ({_describir_variantes(grupo)})")
+            existencias = [o2 for o2 in (_existencias_woo(v) for v in grupo) if o2 is not None]
+            o.stock = max(existencias) if existencias else None
+            o.imagen = o.imagen or ((p.get("images") or [{}])[0].get("src", ""))
+            o.calificacion, o.resenas = _num(p.get("average_rating")) or None, p.get("review_count") or None
+            if precio >= minimo * 5:
+                o.notas.append(f"Esta variante cuesta {precio / minimo:.0f} veces lo que las demás del mismo producto: "
+                               "puede ser el precio de una caja o paquete. Confírmelo con la tienda.")
+            salida.append(o)
+        return salida
+
+    def _oferta_woo(self, p: dict, titulo: str) -> Oferta:
+        precio, normal, moneda = _precio_woo(p)
+        imgs = p.get("images") or []
+        return self._oferta(
+            url=p.get("permalink") or "", titulo=titulo,
+            sku=str(p.get("id") or ""), vendedor=self.nombre,
+            imagen=imgs[0].get("src", "") if imgs else "",
+            precio=precio,
+            precio_antes=normal if normal and precio and normal > precio else None,
+            moneda=moneda,
+            disponible=_woo_vigente(p),
+            stock=_existencias_woo(p),
+            calificacion=_num(p.get("average_rating")) or None,
+            resenas=p.get("review_count") or None,
+            metodo="api_tienda",
+        )
 
     def verificar(self, oferta: Oferta, cantidad: int = 1, usar_navegador: bool = True) -> Verificacion:
         try:
             r = red.get(f"{self.base}/wp-json/wc/store/v1/products/{oferta.sku}")
             if r.status_code == 200:
-                pr = r.json().get("prices") or {}
-                div = 10 ** int(pr.get("currency_minor_unit") or 0)
-                precio = _num(pr.get("price"))
-                return comparar(oferta, precio / div if precio else None, "API de la tienda",
-                                disponible=r.json().get("is_in_stock"))
+                d = r.json()
+                return comparar(oferta, _precio_woo(d)[0], "API de la tienda", disponible=_woo_vigente(d))
         except Exception:
             pass
         return verificar_en_pagina(oferta, usar_navegador)
+
+
+def _plano_woo(texto: str) -> str:
+    return unicodedata.normalize("NFD", texto).encode("ascii", "ignore").decode().lower().strip()
+
+
+# El buscador de WordPress exige todas las palabras tal cual: "lapicero" o "resma
+# carta" dan cero aunque la tienda venda boligrafos y resmas.
+_SINONIMOS_WOO = {"lapicero": "boligrafo", "lapiceros": "boligrafo", "esfero": "boligrafo", "esferos": "boligrafo",
+                  "pluma": "boligrafo", "plumas": "boligrafo", "cosedora": "grapadora", "cosedoras": "grapadora",
+                  "ganchos": "grapas", "pegante": "pegamento", "colbon": "colbon"}
+
+
+def _intentos_woo(consulta: str) -> list[str]:
+    """La consulta tal cual, con sinonimos, y luego quitando palabras del final."""
+    palabras = _plano_woo(consulta).split()
+    if not palabras:
+        return []
+    cambiadas = [_SINONIMOS_WOO.get(w, w) for w in palabras]
+    singular = [w[:-1] if len(w) > 4 and w.endswith("s") else w for w in cambiadas]
+    intentos = [consulta.strip(), " ".join(cambiadas), " ".join(singular)]
+    intentos += [" ".join(singular[:k]) for k in range(len(singular) - 1, 0, -1)]
+    return list(dict.fromkeys(intentos))[:6]
+
+
+def _precio_woo(p: dict) -> tuple[float | None, float | None, str]:
+    pr = p.get("prices") or {}
+    div = 10 ** int(pr.get("currency_minor_unit") or 0)
+    precio, normal = _num(pr.get("price")), _num(pr.get("regular_price"))
+    return (precio / div if precio else None, normal / div if normal else None, pr.get("currency_code") or "COP")
+
+
+def _woo_vigente(p: dict) -> bool:
+    """`is_in_stock` no basta: hay productos marcados "Sin existencias" que lo traen en true."""
+    if p.get("is_in_stock") is False or p.get("is_purchasable") is False:
+        return False
+    texto = _plano_woo(_sin_html(str((p.get("stock_availability") or {}).get("text") or "")))
+    clase = str((p.get("stock_availability") or {}).get("class") or "")
+    return "sin existencias" not in texto and "agotado" not in texto and clase != "out-of-stock"
+
+
+def _existencias_woo(p: dict) -> int | None:
+    maximo = (p.get("add_to_cart") or {}).get("maximum")
+    return int(maximo) if isinstance(maximo, int) and maximo < 1_000_000 else None
+
+
+def _describir_variantes(grupo: list[dict]) -> str:
+    valores = [_sin_html(str(v.get("variation") or "")) for v in grupo]
+    if len(valores) == 1:
+        return valores[0]
+    nombre = valores[0].split(":")[0] if ":" in valores[0] else ""
+    solos = [x.split(":", 1)[-1].strip() for x in valores]
+    lista = ", ".join(solos[:5]) + (f" y {len(solos) - 5} más" if len(solos) > 5 else "")
+    return f"{nombre}: {lista}" if nombre else lista
 
 
 @dataclass
@@ -629,6 +757,7 @@ RUBROS = {
     "electricidad": "Material electrico y electronico",
     "aseo": "Aseo y limpieza",
     "cafeteria": "Cafeteria y alimentos",
+    "cocina": "Cocina: verduras, frutas, carnes, especias y abarrotes",
     "hogar": "Hogar y menaje",
     "salud": "Salud, enfermeria y laboratorio",
     "deportes": "Deportes y bienestar",
@@ -636,18 +765,22 @@ RUBROS = {
 }
 
 CATALOGO: list[Fuente] = [
+    # D1 primero en cocina: precios bajos y tienda en Valledupar (su tienda en linea
+    # es nacional; el precio en la tienda fisica puede variar un poco).
+    FuenteVtex("d1", "D1", "www.d1.com.co", ("cocina", "cafeteria", "aseo")),
     FuenteVtex("exito", "Éxito", "www.exito.com",
-               ("general", "tecnologia", "electrodomesticos", "aseo", "cafeteria", "papeleria", "hogar", "oficina", "deportes")),
+               ("general", "tecnologia", "electrodomesticos", "aseo", "cafeteria", "cocina", "papeleria", "hogar", "oficina", "deportes")),
     FuenteVtex("panamericana", "Panamericana", "www.panamericana.com.co",
                ("papeleria", "oficina", "tecnologia")),
+    FuenteWoo("tauro", "Papelería Tauro", "tauro.com.co", ("papeleria", "oficina")),
     FuenteVtex("olimpica", "Olímpica", "www.olimpica.com",
-               ("general", "aseo", "cafeteria", "electrodomesticos", "tecnologia", "hogar")),
-    FuenteVtex("carulla", "Carulla", "www.carulla.com", ("cafeteria", "aseo")),
+               ("general", "aseo", "cafeteria", "cocina", "electrodomesticos", "tecnologia", "hogar")),
+    FuenteVtex("carulla", "Carulla", "www.carulla.com", ("cafeteria", "cocina", "aseo")),
     FuenteVtex("easy", "Easy", "www.easy.com.co",
                ("ferreteria", "electricidad", "hogar", "electrodomesticos", "aseo")),
     FuenteVtex("jumbo", "Jumbo", "www.tiendasjumbo.co",
-               ("general", "aseo", "cafeteria", "hogar", "electrodomesticos")),
-    FuenteVtex("metro", "Metro", "www.tiendasmetro.co", ("aseo", "cafeteria", "general")),
+               ("general", "aseo", "cafeteria", "cocina", "hogar", "electrodomesticos")),
+    FuenteVtex("metro", "Metro", "www.tiendasmetro.co", ("aseo", "cafeteria", "cocina", "general")),
     FuenteVtex("pepeganga", "Pepe Ganga", "www.pepeganga.com", ("hogar", "deportes", "papeleria", "general")),
     FuenteAlgolia("alkosto", "Alkosto", "www.alkosto.com",
                   ("tecnologia", "electrodomesticos", "hogar", "general")),
@@ -762,4 +895,4 @@ def _num(v) -> float | None:
 
 
 def _sin_html(t: str) -> str:
-    return re.sub(r"<[^>]+>", "", t).strip()
+    return re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", "", t))).strip()

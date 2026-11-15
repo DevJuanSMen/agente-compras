@@ -86,7 +86,7 @@ El administrador crea los usuarios reales (Usuarios → Nuevo) y desactiva los d
 5. Las opciones que solo tienen el precio del buscador se muestran como referencia **no elegible**.
 
 Fuentes comprobadas: Éxito, Carulla, Olímpica, Panamericana, Easy, Jumbo, Metro, Pepe Ganga (VTEX),
-Alkosto, Ktronix, Alkomprar (índice de búsqueda), Falabella, Homecenter, más búsqueda abierta en
+Alkosto, Ktronix, Alkomprar (índice de búsqueda), Falabella, Homecenter, Papelería Tauro (WooCommerce), más búsqueda abierta en
 internet. Para un sitio que escriba el usuario se autodetecta VTEX / WooCommerce / Shopify y, si no,
 se lee la página (con navegador real si arma el precio con JavaScript). **MercadoLibre** bloquea el
 acceso automático: sus resultados son referencia hasta configurar `ML_ACCESS_TOKEN` de su API oficial.

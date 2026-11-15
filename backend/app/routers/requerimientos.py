@@ -5,7 +5,7 @@ import uuid
 from datetime import date
 from typing import Optional
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
 from sqlalchemy import or_, select
@@ -449,3 +449,141 @@ def doc_requerimiento(rid: int, token: str = Query(...), db: Session = Depends(o
     datos = excel.formato_requerimiento(req, servicios.config(db, "empresa"))
     return _archivo(datos, f"Requerimiento_{req.consecutivo}.xlsx",
                     "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+
+
+# --- Cotizaciones por WhatsApp con proveedores locales ----------------------
+def _origen(request: Request) -> str:
+    return str(request.headers.get("origin") or request.base_url).rstrip("/")
+
+
+def _vista_solicitud(db: Session, s, request: Request) -> dict:
+    from .. import cotizacion_wa
+
+    prov = db.get(Proveedor, s.proveedor_id)
+    return cotizacion_wa.vista(s, prov, f"{_origen(request)}/cotizar/{s.token}")
+
+
+@router.get("/{rid}/whatsapp")
+def solicitudes_whatsapp(rid: int, request: Request, u: Usuario = Depends(requiere("financiera")),
+                         db: Session = Depends(obtener_sesion)):
+    from ..modelos import SolicitudCotizacion
+
+    req = obtener(db, u, rid)
+    filas = db.scalars(select(SolicitudCotizacion).where(SolicitudCotizacion.requerimiento_id == req.id)
+                       .order_by(SolicitudCotizacion.id.desc()))
+    return [_vista_solicitud(db, s, request) for s in filas]
+
+
+class NuevaSolicitudWA(BaseModel):
+    proveedor_id: int
+    item_ids: list[int] = []
+    canal: str = Field("simulado", pattern="^(simulado|manual)$")
+
+
+@router.post("/{rid}/whatsapp")
+def pedir_whatsapp(rid: int, datos: NuevaSolicitudWA, request: Request,
+                   u: Usuario = Depends(requiere("financiera")), db: Session = Depends(obtener_sesion)):
+    from .. import cotizacion_wa
+
+    req = obtener(db, u, rid)
+    prov = db.get(Proveedor, datos.proveedor_id)
+    if not prov or not prov.activo:
+        raise HTTPException(404, "Proveedor no encontrado")
+    s = cotizacion_wa.crear(db, req, prov, datos.item_ids, datos.canal, u)
+    db.commit()
+    return _vista_solicitud(db, s, request)
+
+
+class RespuestaWA(BaseModel):
+    texto: str = Field(min_length=1, max_length=3000)
+
+
+@router.post("/{rid}/whatsapp/{sid}/respuesta")
+def pegar_respuesta_whatsapp(rid: int, sid: int, datos: RespuestaWA, request: Request,
+                             u: Usuario = Depends(requiere("financiera")), db: Session = Depends(obtener_sesion)):
+    """Financiera pega lo que el proveedor contesto por WhatsApp."""
+    from .. import cotizacion_wa
+    from ..modelos import SolicitudCotizacion
+
+    req = obtener(db, u, rid)
+    s = db.get(SolicitudCotizacion, sid)
+    if not s or s.requerimiento_id != req.id:
+        raise HTTPException(404, "Solicitud no encontrada")
+    r = cotizacion_wa.recibir(db, s, datos.texto, canal="manual")
+    db.commit()
+    return {**r, "solicitud": _vista_solicitud(db, s, request)}
+
+
+@router.post("/{rid}/whatsapp/{sid}/cerrar")
+def cerrar_whatsapp(rid: int, sid: int, request: Request, u: Usuario = Depends(requiere("financiera")),
+                    db: Session = Depends(obtener_sesion)):
+    from ..modelos import SolicitudCotizacion
+
+    req = obtener(db, u, rid)
+    s = db.get(SolicitudCotizacion, sid)
+    if not s or s.requerimiento_id != req.id:
+        raise HTTPException(404, "Solicitud no encontrada")
+    s.estado = "cerrada"
+    db.commit()
+    return _vista_solicitud(db, s, request)
+
+
+# --- Notas sobre la ruta de compra -------------------------------------------
+class NuevaNotaRuta(BaseModel):
+    texto: str = Field("", max_length=500)
+    orden_id: Optional[int] = None
+    linea_id: Optional[int] = None
+    quitar: bool = False  # la linea ya no se compra (se consiguio aparte)
+
+
+@router.post("/{rid}/ruta/notas")
+def agregar_nota_ruta(rid: int, datos: NuevaNotaRuta, u: Usuario = Depends(requiere("financiera")),
+                      db: Session = Depends(obtener_sesion)):
+    from .. import ruta
+    from ..modelos import LineaOrden, NotaRuta, OrdenCompra
+
+    req = obtener(db, u, rid)
+    orden_id = datos.orden_id
+    if datos.linea_id:
+        linea = db.get(LineaOrden, datos.linea_id)
+        if not linea:
+            raise HTTPException(404, "Línea no encontrada")
+        orden_id = linea.orden_id
+    if orden_id:
+        oc = db.get(OrdenCompra, orden_id)
+        if not oc or oc.requerimiento_id != req.id:
+            raise HTTPException(404, "Orden no encontrada")
+    if datos.quitar and not datos.linea_id:
+        raise HTTPException(400, "Para marcar «ya no va» indique la línea")
+    texto = datos.texto.strip()
+    if not texto and not datos.quitar:
+        raise HTTPException(400, "Escriba el comentario")
+    nota = None
+    if datos.quitar:
+        nota = db.scalar(select(NotaRuta).where(NotaRuta.linea_id == datos.linea_id, NotaRuta.quitar.is_(True)))
+    if nota is None:
+        nota = NotaRuta(requerimiento_id=req.id, orden_id=orden_id, linea_id=datos.linea_id,
+                        quitar=datos.quitar, autor_id=u.id)
+        db.add(nota)
+    nota.texto = texto
+    servicios.registrar(db, "requerimiento", req.id, u, "ruta_ya_no_va" if datos.quitar else "ruta_nota",
+                        texto[:200] or "Sin motivo")
+    db.commit()
+    return ruta.construir(db, req)
+
+
+@router.delete("/{rid}/ruta/notas/{nid}")
+def borrar_nota_ruta(rid: int, nid: int, u: Usuario = Depends(requiere("financiera")),
+                     db: Session = Depends(obtener_sesion)):
+    from .. import ruta
+    from ..modelos import NotaRuta
+
+    req = obtener(db, u, rid)
+    nota = db.get(NotaRuta, nid)
+    if not nota or nota.requerimiento_id != req.id:
+        raise HTTPException(404, "Nota no encontrada")
+    db.delete(nota)
+    servicios.registrar(db, "requerimiento", req.id, u, "ruta_nota_borrada",
+                        "Vuelve a la ruta" if nota.quitar else nota.texto[:200])
+    db.commit()
+    return ruta.construir(db, req)

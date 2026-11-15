@@ -255,8 +255,9 @@ def pdf_estudio(req: Requerimiento, resultado: dict, items: list, empresa: dict,
         if rec:
             h.append(Table([[Paragraph(
                 f"<b>Recomendada:</b> {_esc(rec['tienda'])} — {_esc(rec['titulo'][:120])} · "
-                f"{pesos(rec.get('precio'))} x {rec.get('unidades_paquete', 1):g} und · "
-                f"<b>{pesos(rec.get('precio_unitario'))}/und</b> · total {pesos(rec.get('costo_total'))}"
+                f"{pesos(rec.get('precio'))} por {_esc(rec.get('presentacion') or 'presentación')} "
+                f"({rec.get('unidades_paquete', 1):g} {_esc(item.unidad)}) · "
+                f"<b>{pesos(rec.get('precio_unitario'))}/{_esc(item.unidad)}</b> · total {pesos(rec.get('costo_total'))}"
                 + (" · verificada en tienda" if (rec.get('verificacion') or {}).get('ok') else ""), E_NORMAL)]],
                 colWidths=[ancho], style=TableStyle([("BACKGROUND", (0, 0), (-1, -1), colors.HexColor("#EEF7E1")),
                                                      ("BOX", (0, 0), (-1, -1), 0.6, VERDE)])))
@@ -282,7 +283,8 @@ def pdf_estudio(req: Requerimiento, resultado: dict, items: list, empresa: dict,
             filas.append([
                 Paragraph(marca + _esc(o["tienda"]), E_PEQ), Paragraph(prod, E_PEQ),
                 Paragraph(o.get("relevancia", ""), E_PEQ), pesos(o.get("precio")),
-                f"x{o.get('unidades_paquete', 1):g}", pesos(o.get("precio_unitario")), pesos(o.get("costo_total")),
+                Paragraph(_esc(o.get("presentacion") or f"x{o.get('unidades_paquete', 1):g}"), E_PEQ),
+                pesos(o.get("precio_unitario")), pesos(o.get("costo_total")),
                 f"{o['calificacion']:.1f} ({o.get('resenas') or 0})" if o.get("calificacion") else "-",
                 Paragraph(("OK " + _local(v.get("momento"))) if v.get("ok") else
                           ("No: " + _esc(v.get("detalle", ""))[:60] if v else o.get("metodo", "")), E_PEQ),

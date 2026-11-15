@@ -10,6 +10,7 @@ from typing import Callable
 
 from ..llm import CadenaLLM, SinModeloDisponible
 from . import fuentes as F
+from . import presentaciones as P
 from .modelos import (
     METODOS_CONFIABLES, EstadoFuente, Estadisticas, EstudioItem, ItemSolicitud, Oferta,
     OpcionesEstudio, Plan, Verificacion,
@@ -72,6 +73,7 @@ def estudiar_item(
     # 4. Clasificar
     progreso("Revisando que productos corresponden a lo pedido...")
     _clasificar(item, plan, ofertas, llm, progreso)
+    _resolver_presentaciones(item, ofertas)
 
     # 5-6. Normalizar, verificar y puntuar
     _normalizar(item, ofertas)
@@ -119,6 +121,10 @@ def _planificar(item: ItemSolicitud, opciones: OpcionesEstudio, llm: CadenaLLM,
             plan.consultas_relacionadas = _limpiar_consultas(plan.consultas_relacionadas)[:2]
             if plan.rubro not in F.RUBROS:
                 plan.rubro = "general"
+            # La IA tiende a poner los alimentos en "cafeteria"; si las palabras dicen
+            # cocina (verduras, especias, carnes), manda cocina: cambia tiendas y avisos.
+            if plan.rubro in ("cafeteria", "general") and _rubro_por_palabras(item.descripcion) == "cocina":
+                plan.rubro = "cocina"
             return plan
         except SinModeloDisponible as exc:
             progreso(f"Sin modelo para planificar ({str(exc)[:80]}); se usa busqueda basica")
@@ -142,6 +148,13 @@ def _consulta_basica(item: ItemSolicitud) -> str:
 
 
 _RUBRO_PALABRAS = {
+    # Cocina va primero: "aceite", "sal" o "harina" no deben caer en otro rubro.
+    "cocina": ("tomate", "cebolla", "ajo", " papa ", "yuca", "platano", "zanahoria", "pimenton", "cilantro",
+               "lechuga", "repollo", "aguacate", "limon", "naranja", "fruta", "verdura", "hortaliza",
+               "carne", "pollo", "cerdo", "pescado", " res ", "huevo", "queso", "leche", "mantequilla",
+               "arroz", "harina", "aceite", "azucar morena", " sal ", "comino", "oregano", "pimienta",
+               "laurel", "canela", "especia", "condimento", "caldo", "frijol", "lenteja",
+               "maiz", "panela", "vinagre", "salsa"),
     "papeleria": ("papel", "resma", "lapicero", "cuaderno", "marcador", "carpeta", "folder",
                   "cartulina", "borrador", "grapadora", "az ", "pegante", "resaltador", "tinta"),
     "tecnologia": ("computador", "portatil", "mouse", "teclado", "monitor", "usb", "memoria",
@@ -236,7 +249,9 @@ def _buscar(elegidas: list[F.Fuente], plan: Plan, opciones: OpcionesEstudio,
     for f in elegidas:
         propias = []
         for o in hallazgos[f.clave]:
-            clave = _clave_url(o.url) or f"{o.tienda}|{o.titulo}".lower()
+            # En WooCommerce las variantes comparten pagina y pueden costar distinto.
+            clave = (f"{f.clave}|{o.sku}" if f.tipo == "woocommerce" and o.sku else _clave_url(o.url)) \
+                or f"{o.tienda}|{o.titulo}".lower()
             if clave in vistas or not o.precio or o.precio <= 0:
                 continue
             vistas.add(clave)
@@ -308,13 +323,26 @@ def _clasificar_por_palabras(item: ItemSolicitud, plan: Plan, ofertas: list[Ofer
         titulo = set(re.findall(r"\w{4,}", o.titulo.lower()))
         cobertura = len(clave & titulo) / max(1, len(clave))
         o.relevancia = "equivalente" if cobertura >= 0.6 else ("relacionado" if cobertura >= 0.3 else "descartado")
-        o.unidades_paquete = _unidades_por_titulo(o.titulo)
+        o.unidades_paquete = P.unidades_sin_ia(o.titulo)
         o.motivo = "Clasificado por coincidencia de palabras (sin IA): revisar"
 
 
-def _unidades_por_titulo(titulo: str) -> float:
-    m = re.search(r"\b(?:x|por|pack|paquete|caja)\s*(\d{1,4})\s*(?:und|unid|unidades|uds|u)?\b", titulo, re.I)
-    return float(m.group(1)) if m and 1 < int(m.group(1)) <= 1000 else 1.0
+def _resolver_presentaciones(item: ItemSolicitud, ofertas: list[Oferta]) -> None:
+    """El codigo convierte a la unidad pedida. Lo que el titulo no aclare lo deja como
+    lo clasifico la IA, salvo un pedido por medida sin medida: ese no se compara."""
+    pedido = f"{item.descripcion} {item.especificaciones}"
+    for o in ofertas:
+        c = P.convertir(item.unidad, pedido, o.titulo, o.medida_tienda)
+        o.presentacion = c.texto
+        if c.unidades:
+            o.unidades_paquete = round(c.unidades, 4)
+        if not c.comparable:
+            o.comparable = False
+            o.unidades_paquete = 1
+            if o.relevancia in ("exacto", "equivalente"):
+                o.relevancia = "relacionado"
+            o.notas.append(f"No dice cuánto trae: no se puede comparar contra un pedido en {item.unidad}. "
+                           "Confirme el peso o la medida con la tienda.")
 
 
 # ---------------------------------------------------------------------------
@@ -325,9 +353,12 @@ def _validas(ofertas: list[Oferta]) -> list[Oferta]:
 
 
 def _normalizar(item: ItemSolicitud, ofertas: list[Oferta]) -> None:
-    cantidad = max(item.cantidad, 1)
+    cantidad = item.cantidad if item.cantidad > 0 else 1
     for o in ofertas:
         if not o.precio:
+            continue
+        if not o.comparable:
+            o.precio_unitario = o.paquetes_necesarios = o.costo_total = None
             continue
         unidades = o.unidades_paquete or 1
         o.precio_unitario = round(o.precio / unidades, 2)
@@ -479,7 +510,7 @@ def _estadisticas(r: EstudioItem) -> Estadisticas:
     unitarios = [o.precio_unitario for o in validas]
     rec = r.oferta(r.recomendada_id)
     mediana = statistics.median(unitarios)
-    total_med = mediana * max(r.item.cantidad, 1)
+    total_med = mediana * (r.item.cantidad if r.item.cantidad > 0 else 1)
     return Estadisticas(
         ofertas_validas=len(validas),
         tiendas=len({o.tienda for o in validas}),
@@ -495,6 +526,10 @@ def _estadisticas(r: EstudioItem) -> Estadisticas:
 def _alertas_automaticas(r: EstudioItem) -> list[str]:
     alertas = []
     e = r.estadisticas
+    sin_medida = sum(1 for o in r.ofertas if not o.comparable)
+    if sin_medida:
+        alertas.append(f"{sin_medida} producto(s) no dicen cuánto pesan o miden: quedaron en Relacionados y "
+                       f"no se compararon contra el pedido en {r.item.unidad}.")
     if r.recomendada_id is None:
         alertas.append("No hay ninguna opcion verificable que cumpla lo pedido: se sugiere "
                        "cotizacion directa a proveedores.")
@@ -523,7 +558,8 @@ def _resumir(r: EstudioItem, llm: CadenaLLM, progreso: Progreso) -> None:
         if not o:
             return "ninguna"
         return (f"{o.tienda} - {o.titulo[:90]} | precio {fmt(o.precio)} por "
-                f"{o.unidades_paquete:g} und | {fmt(o.precio_unitario)} por unidad | total "
+                f"{o.presentacion or 'presentacion'} ({o.unidades_paquete:g} {r.item.unidad}) | "
+                f"{fmt(o.precio_unitario)} por {r.item.unidad} | total "
                 f"{fmt(o.costo_total)} | calificacion {o.calificacion or 'sin datos'} "
                 f"({o.resenas or 0} resenas) | relevancia {o.relevancia} | "
                 f"verificado: {'si' if o.verificada else 'no'}")
@@ -534,7 +570,7 @@ def _resumir(r: EstudioItem, llm: CadenaLLM, progreso: Progreso) -> None:
     datos = f"""\
 PEDIDO: {r.item.cantidad:g} {r.item.unidad} de "{r.item.descripcion}" {r.item.especificaciones}
 OFERTAS VALIDAS: {e.ofertas_validas} en {e.tiendas} tiendas
-PRECIO POR UNIDAD: minimo {fmt(e.precio_unitario_min)}, mediana {fmt(e.precio_unitario_mediana)}, maximo {fmt(e.precio_unitario_max)}
+PRECIO POR {r.item.unidad}: minimo {fmt(e.precio_unitario_min)}, mediana {fmt(e.precio_unitario_mediana)}, maximo {fmt(e.precio_unitario_max)}
 RECOMENDADA: {linea(rec)}
 MAS BARATA: {linea(barata)}
 AHORRO DE LA RECOMENDADA FRENTE A LA MEDIANA: {fmt(e.ahorro_vs_mediana)}
@@ -559,10 +595,10 @@ ALERTAS DEL SISTEMA:
     # Respaldo sin IA
     if e.ofertas_validas:
         r.resumen = (f"Se encontraron {e.ofertas_validas} opciones validas en {e.tiendas} tiendas. "
-                     f"El precio por unidad va de {fmt(e.precio_unitario_min)} a "
+                     f"El precio por {r.item.unidad} va de {fmt(e.precio_unitario_min)} a "
                      f"{fmt(e.precio_unitario_max)} (mediana {fmt(e.precio_unitario_mediana)}).")
         if rec:
             r.justificacion = (f"Se recomienda {rec.tienda} por su relacion precio-calidad: "
-                               f"{fmt(rec.precio_unitario)} por unidad, total {fmt(rec.costo_total)}.")
+                               f"{fmt(rec.precio_unitario)} por {r.item.unidad}, total {fmt(rec.costo_total)}.")
     else:
         r.resumen = "No se encontraron opciones que cumplan lo pedido."

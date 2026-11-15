@@ -21,7 +21,7 @@ from agente_compras.llm import CadenaLLM
 from agente_compras.mercado.estudio import estudiar_item
 from agente_compras.mercado.modelos import ItemSolicitud, OpcionesEstudio
 
-from . import memoria, servicios
+from . import memoria, preferidos, servicios
 from .bd import sesion
 from .modelos import Curso, EstudioMercado, Requerimiento
 
@@ -104,7 +104,11 @@ class Trabajador(threading.Thread):
                 sug = memoria.sugerencia(db, i.descripcion, i.especificaciones, clase_id)
                 i.memoria = sug
                 sugerencias[i.id] = sug
-            umbral = float(servicios.config(db, "flujo").get("umbral_habitual_pct", 15))
+            flujo_cfg = servicios.config(db, "flujo")
+            umbral = float(flujo_cfg.get("umbral_habitual_pct", 15))
+            margen_pref = float(flujo_cfg.get("margen_preferido_pct", 20))
+            prefs = preferidos.preferidos(db)
+            locales_cocina = preferidos.locales_para(db, "cocina")
             solicitudes = [
                 (i.id, ItemSolicitud(
                     id=i.id, cantidad=i.cantidad, unidad=i.unidad, descripcion=i.descripcion,
@@ -131,6 +135,8 @@ class Trabajador(threading.Thread):
                 try:
                     r = estudiar_item(sol, memoria.preparar_opciones(sug, opciones), llm=llm, progreso=bitacora)
                     memoria.aplicar(r, sug, umbral)
+                    preferidos.aplicar(r, prefs, margen_pref)
+                    preferidos.tratar_cocina(r, locales_cocina)
                     resultado[str(item_id)] = r.model_dump(mode="json")
                 except Exception as exc:  # una linea fallida no tumba el estudio
                     log.exception("Fallo el item %s", item_id)
@@ -149,14 +155,20 @@ class Trabajador(threading.Thread):
                            f"{exc}\n{traceback.format_exc()[-1500:]}")
 
     def _completar_solo(self, req_id: int) -> None:
-        """Modo autonomo: elegir lo recomendado y generar las ordenes."""
+        """Elegir lo recomendado y generar las ordenes, si la configuracion lo permite.
+        Si no, el agente deja su recomendacion y financiera elige."""
         from .flujo import completar_solo
 
         with sesion() as db:
-            if not servicios.config(db, "flujo").get("autonomo", True):
-                return
             req = db.get(Requerimiento, req_id)
             if req is None or req.estado != "estudio_listo":
+                return
+            if not servicios.config(db, "flujo").get("elegir_solo", False):
+                servicios.notificar(db, servicios.usuarios_con_rol(db, "financiera"),
+                                    f"Elegir opciones: {req.consecutivo}",
+                                    "El agente terminó de cotizar y dejó su recomendación en cada ítem. Revise, "
+                                    "elija (puede preferir un proveedor con convenio) y genere las órdenes.",
+                                    f"/requerimientos/{req.id}", tipo="info")
                 return
             r = completar_solo(db, req)
             log.info("Agente autonomo en %s: %s", req.consecutivo, r)
@@ -196,7 +208,7 @@ class Trabajador(threading.Thread):
                                     f"/requerimientos/{req.id}", tipo="error")
             else:
                 servicios.notificar(db, [req.solicitante], f"Cotización lista: {consecutivo}",
-                                    "El agente terminó de cotizar y está armando las órdenes de compra.",
+                                    "El agente terminó de cotizar; financiera revisará las opciones.",
                                     f"/requerimientos/{req.id}", tipo="exito")
 
 

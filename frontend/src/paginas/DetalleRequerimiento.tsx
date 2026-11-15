@@ -7,6 +7,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { toast } from 'sonner'
 import { api, ErrorApi, urlDescarga } from '../api'
+import { CotizacionesWhatsApp } from '../componentes/CotizacionesWhatsApp'
 import { LineaEstudioTarjeta, ProgresoEstudio } from '../componentes/Estudio'
 import {
   Aviso, Boton, Campo, Cargando, EncabezadoPagina, Insignia, Modal, Pestanas, Tarjeta, Vacio,
@@ -14,7 +15,7 @@ import {
 import type { Proveedor, Requerimiento, VistaEstudio } from '../tipos'
 import { fecha, pesos, TEXTO_ACCION } from '../util'
 
-type Pestana = 'estudio' | 'elementos' | 'ordenes' | 'historial'
+type Pestana = 'estudio' | 'elementos' | 'ordenes' | 'historial' | 'whatsapp'
 
 export function DetalleRequerimiento() {
   const { id } = useParams()
@@ -121,6 +122,7 @@ export function DetalleRequerimiento() {
       <Pestanas<Pestana> valor={pestana} alCambiar={setPestana} opciones={[
         { valor: 'estudio', texto: 'Estudio de mercado' },
         { valor: 'elementos', texto: `Elementos (${req.items.length})` },
+        ...(a.has('cotizacion_manual') || req.estado === 'en_aprobacion' ? [{ valor: 'whatsapp' as Pestana, texto: 'WhatsApp' }] : []),
         { valor: 'ordenes', texto: `Órdenes (${req.ordenes.length})` },
         { valor: 'historial', texto: 'Historial' },
       ]} />
@@ -155,6 +157,7 @@ export function DetalleRequerimiento() {
         )}
 
         {pestana === 'elementos' && <Elementos req={req} />}
+        {pestana === 'whatsapp' && <CotizacionesWhatsApp req={req} puede={a.has('cotizacion_manual')} alHecho={refrescar} />}
         {pestana === 'ordenes' && (
           <Tarjeta sinPadding>
             {!req.ordenes.length ? <Vacio titulo="Sin órdenes de compra">El agente genera las órdenes al terminar de cotizar.</Vacio> : (

@@ -10,6 +10,7 @@ import '@fontsource-variable/inter'
 import '@fontsource-variable/space-grotesk'
 import './index.css'
 import { Clases } from './paginas/Clases'
+import { CotizarProveedor } from './paginas/CotizarProveedor'
 import { Configuracion } from './paginas/Configuracion'
 import { Cuenta } from './paginas/Cuenta'
 import { DetalleClase } from './paginas/DetalleClase'
@@ -17,6 +18,7 @@ import { DetalleOrden } from './paginas/DetalleOrden'
 import { DetalleRequerimiento } from './paginas/DetalleRequerimiento'
 import { Entrar } from './paginas/Entrar'
 import { Facturas } from './paginas/Facturas'
+import { FichaProveedor } from './paginas/FichaProveedor'
 import { FormRequerimiento } from './paginas/FormRequerimiento'
 import { Memoria } from './paginas/Memoria'
 import { Ordenes } from './paginas/Ordenes'
@@ -46,6 +48,7 @@ createRoot(document.getElementById('root')!).render(
         <ProveedorSesion>
           <Routes>
             <Route path="/entrar" element={<Entrar />} />
+            <Route path="/cotizar/:token" element={<CotizarProveedor />} />
             <Route element={<Protegida><Layout /></Protegida>}>
               <Route index element={<Tablero />} />
               <Route path="requerimientos" element={<Requerimientos />} />
@@ -60,6 +63,7 @@ createRoot(document.getElementById('root')!).render(
               <Route path="ordenes/:id" element={<DetalleOrden />} />
               <Route path="facturas" element={<Facturas />} />
               <Route path="proveedores" element={<Proveedores />} />
+              <Route path="proveedores/:id" element={<FichaProveedor />} />
               <Route path="usuarios" element={<Usuarios />} />
               <Route path="configuracion" element={<Configuracion />} />
               <Route path="cuenta" element={<Cuenta />} />

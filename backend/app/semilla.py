@@ -22,6 +22,28 @@ USUARIOS_INICIALES = [
 ]
 EMAIL_AGENTE = "agente@sistema.local"
 
+# Tiendas de descuento con sede en Valledupar (pedido del 2026-10-30). El NIT no
+# se inventa: lo completa financiera. D1 tiene tienda en linea en el catalogo;
+# Ara no vende en linea, asi que se le cotiza por WhatsApp o en la tienda.
+SUPERMERCADOS_LOCALES = [
+    dict(nombre="KOBA COLOMBIA S.A.S. (Tiendas D1)", ciudad="Valledupar", tienda="d1", sitio_web="www.d1.com.co",
+         rubros=["cocina", "cafeteria", "aseo"], recurrente=False,
+         notas="Tiendas D1. Precio de la tienda en línea (nacional); en tienda física puede variar."),
+    dict(nombre="JERONIMO MARTINS COLOMBIA S.A.S. (Tiendas Ara)", ciudad="Valledupar", sitio_web="aratiendas.com",
+         rubros=["cocina", "cafeteria", "aseo"], recurrente=False,
+         notas="Tiendas Ara. No vende en línea: cotizar por WhatsApp o en la tienda. Registrar el número del "
+               "administrador de la tienda más cercana."),
+]
+
+
+# Tiendas en linea de empresas que ya estan en el listado: se enlazan, no se duplican.
+# Solo se llena lo que este vacio, para no pisar lo que haya corregido financiera.
+ENLACES_TIENDA = [
+    dict(nombre="SOLUCIONES MAF SAS", tienda="tauro", sitio_web="tauro.com.co", rubros=["papeleria", "oficina"],
+         notas="Papelería Tauro: cuadernos, bolígrafos, marcadores. Tiene dos tiendas en Valledupar (Cra 19A No. 13B-05 "
+               "y Cra 7A No. 19A-03). El precio es el de la tienda en línea; en la tienda física puede variar."),
+]
+
 
 HOSTS_INTERNOS = {"https://tienda.exito.com/": "https://www.exito.com/",
                   "https://secure.carulla.com/": "https://www.carulla.com/"}
@@ -79,6 +101,22 @@ def sembrar(db: Session) -> None:
     if not db.scalar(select(func.count()).select_from(Proveedor)):
         n = importar_proveedores(db)
         log.info("Proveedores importados del listado: %s", n)
+    for datos in SUPERMERCADOS_LOCALES:
+        if not db.scalar(select(Proveedor).where(Proveedor.nombre == datos["nombre"])):
+            db.add(Proveedor(**datos))
+            log.info("Proveedor agregado: %s", datos["nombre"])
+    for enlace in ENLACES_TIENDA:
+        p = db.scalar(select(Proveedor).where(Proveedor.nombre == enlace["nombre"]))
+        if p and not p.tienda:
+            p.tienda = enlace["tienda"]
+            p.sitio_web = p.sitio_web or enlace["sitio_web"]
+            p.rubros = p.rubros or enlace["rubros"]
+            p.notas = p.notas or enlace["notas"]
+            log.info("Tienda enlazada al proveedor %s: %s", p.nombre, p.tienda)
+    for p in db.scalars(select(Proveedor).where(Proveedor.activo.is_(True))):
+        if p.identificacion and not _es_identificacion(p.identificacion):
+            p.activo = False  # se desactiva, no se borra
+            log.info("Proveedor desactivado (fila basura del listado): %s", p.nombre)
     corregidos = corregir_enlaces(db)
     if corregidos:
         log.info("Enlaces de tienda corregidos: %s registros", corregidos)
@@ -99,6 +137,8 @@ def importar_proveedores(db: Session) -> int:
         if not nombre or not ident:
             continue
         ident = str(ident).strip()
+        if not _es_identificacion(ident):  # pie del Excel ("Procesado en: ...")
+            continue
         if ident in existentes:
             continue
         existentes.add(ident)
@@ -109,6 +149,11 @@ def importar_proveedores(db: Session) -> int:
         ))
         n += 1
     return n
+
+
+def _es_identificacion(t: str) -> bool:
+    # Solo descarta el pie del reporte; los NIT extranjeros llevan letras (IE9692928F).
+    return not t.lower().startswith("procesado en")
 
 
 def _limpio(v) -> str:

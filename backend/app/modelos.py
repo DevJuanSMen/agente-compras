@@ -200,6 +200,17 @@ class Proveedor(Base):
     recurrente: Mapped[bool] = mapped_column(Boolean, default=True)
     activo: Mapped[bool] = mapped_column(Boolean, default=True)
     notas: Mapped[str] = mapped_column(Text, default="")
+    # Preferido: tiene convenio con UPARSISTEM (p. ej. pago a cuotas). El agente lo
+    # recomienda aunque sea algo mas caro, dentro del margen de la configuracion.
+    preferido: Mapped[bool] = mapped_column(Boolean, default=False)
+    convenio: Mapped[str] = mapped_column(String(300), default="")
+    # Tienda en linea del catalogo que corresponde a este proveedor (p. ej. "olimpica").
+    tienda: Mapped[str] = mapped_column(String(60), default="")
+    # Numero para pedirle cotizaciones por WhatsApp (solo digitos, con indicativo).
+    whatsapp: Mapped[str] = mapped_column(String(30), default="")
+    # {"rut" | "certificado_bancario": {"archivo", "nombre", "cargado_en"}}. Solo financiera.
+    documentos: Mapped[Optional[dict]] = mapped_column(JSON, default=dict, nullable=True)
+    responsabilidades: Mapped[Optional[list]] = mapped_column(JSON, default=list, nullable=True)  # lista de textos
     creado_en: Mapped[datetime] = mapped_column(FechaUTC(), default=ahora)
 
     @property
@@ -213,6 +224,59 @@ class Proveedor(Base):
         return f"{base}-{self.dv}" if self.dv not in ("", None) else base
 
 
+class AnotacionProveedor(Base):
+    """Lo que financiera observa de un proveedor, en general o sobre un pedido."""
+
+    __tablename__ = "anotaciones_proveedor"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    proveedor_id: Mapped[int] = mapped_column(ForeignKey("proveedores.id", ondelete="CASCADE"), index=True)
+    orden_id: Mapped[Optional[int]] = mapped_column(ForeignKey("ordenes.id", ondelete="SET NULL"), nullable=True)
+    tipo: Mapped[str] = mapped_column(String(20), default="observacion")  # observacion | positiva | negativa
+    texto: Mapped[str] = mapped_column(Text)
+    autor_id: Mapped[Optional[int]] = mapped_column(ForeignKey("usuarios.id"), nullable=True)
+    creado_en: Mapped[datetime] = mapped_column(FechaUTC(), default=ahora)
+
+    autor: Mapped[Optional[Usuario]] = relationship()
+    orden: Mapped[Optional["OrdenCompra"]] = relationship()
+
+
+class SolicitudCotizacion(Base):
+    """El agente le pide precios a un proveedor sin tienda en linea (plaza,
+    fruver, distribuidor local) por WhatsApp. Hoy el canal es "simulado" (el
+    proveedor responde en una pagina con apariencia de chat, a la que llega por
+    un enlace) o "manual" (alguien pega en la app lo que respondio por WhatsApp).
+    Con Kapso, el webhook escribira en esta misma conversacion."""
+
+    __tablename__ = "solicitudes_cotizacion"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    requerimiento_id: Mapped[int] = mapped_column(ForeignKey("requerimientos.id", ondelete="CASCADE"), index=True)
+    proveedor_id: Mapped[int] = mapped_column(ForeignKey("proveedores.id"))
+    token: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    canal: Mapped[str] = mapped_column(String(20), default="simulado")
+    estado: Mapped[str] = mapped_column(String(20), default="enviada", index=True)  # enviada | respondida | cerrada
+    items: Mapped[list] = mapped_column(JSON, default=list)  # [{item_id, descripcion, cantidad, unidad}]
+    mensajes: Mapped[list] = mapped_column(JSON, default=list)  # [{de: agente|proveedor, texto, en}]
+    registradas: Mapped[list] = mapped_column(JSON, default=list)  # ids de CotizacionManual creadas
+    creada_por_id: Mapped[Optional[int]] = mapped_column(ForeignKey("usuarios.id"), nullable=True)
+    creado_en: Mapped[datetime] = mapped_column(FechaUTC(), default=ahora)
+    actualizado_en: Mapped[datetime] = mapped_column(FechaUTC(), default=ahora, onupdate=ahora)
+
+
+class NotaRuta(Base):
+    """Comentario sobre la ruta de compra (y su PDF): general, de una parada o de
+    una linea. `quitar` marca una linea que ya no se compra (se consiguio aparte)."""
+
+    __tablename__ = "notas_ruta"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    requerimiento_id: Mapped[int] = mapped_column(ForeignKey("requerimientos.id", ondelete="CASCADE"), index=True)
+    orden_id: Mapped[Optional[int]] = mapped_column(ForeignKey("ordenes.id", ondelete="CASCADE"), nullable=True)
+    linea_id: Mapped[Optional[int]] = mapped_column(ForeignKey("lineas_orden.id", ondelete="CASCADE"), nullable=True)
+    texto: Mapped[str] = mapped_column(Text, default="")
+    quitar: Mapped[bool] = mapped_column(Boolean, default=False)
+    autor_id: Mapped[Optional[int]] = mapped_column(ForeignKey("usuarios.id"), nullable=True)
+    creado_en: Mapped[datetime] = mapped_column(FechaUTC(), default=ahora)
+
+
 # --- Ordenes de compra -----------------------------------------------------
 ESTADOS_OC = {
     "pendiente_aprobacion": "Pendiente de aprobación de pago",
@@ -220,9 +284,12 @@ ESTADOS_OC = {
     "rechazada": "Rechazada",
     "pagada": "Pagada",
     "recibida": "Recibida a satisfacción",
+    "recibida_novedad": "Recibida con novedad (no cumple, se aceptó)",
     "devolucion": "En devolución",
     "anulada": "Anulada",
 }
+# El pedido ya se quedo en la universidad, haya cumplido o no con lo pedido.
+RECIBIDAS = ("recibida", "recibida_novedad")
 
 
 class OrdenCompra(Base):
@@ -273,6 +340,12 @@ class OrdenCompra(Base):
     facturas: Mapped[list["Factura"]] = relationship(back_populates="orden")
     creada_por: Mapped[Usuario] = relationship(foreign_keys=[creada_por_id])
     aprobada_por: Mapped[Optional[Usuario]] = relationship(foreign_keys=[aprobada_por_id])
+
+    @property
+    def por_pagar(self) -> bool:
+        """Se puede recibir antes de pagar (compras a credito). En devolucion no se
+        paga hasta que se resuelva."""
+        return self.pagada_en is None and self.estado in ("aprobada", *RECIBIDAS)
 
 
 class LineaOrden(Base):

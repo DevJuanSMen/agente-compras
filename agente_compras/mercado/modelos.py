@@ -84,6 +84,8 @@ class Oferta(BaseModel):
     resenas: Optional[int] = None
     envio: str = ""
     notas: List[str] = Field(default_factory=list)
+    # Condiciones del convenio si la tienda es un proveedor preferido de UPARSISTEM.
+    convenio: str = ""
 
     metodo: Metodo = "api_tienda"
     capturado_en: str = Field(default_factory=ahora_iso)
@@ -92,7 +94,10 @@ class Oferta(BaseModel):
     # Lo llena la clasificacion y el puntaje
     relevancia: Relevancia = "sin_clasificar"
     motivo: str = ""
-    unidades_paquete: float = 1
+    unidades_paquete: float = 1  # unidades del pedido que trae el producto (0,5 = medio kilo)
+    presentacion: str = ""  # lo que trae, para mostrarlo: "6 x 500 ml"
+    medida_tienda: str = ""  # lo que informa la tienda, si vende por peso: "1 kg"
+    comparable: bool = True  # False: el pedido es por kg y el producto no dice cuanto pesa
     precio_unitario: Optional[float] = None
     paquetes_necesarios: Optional[float] = None
     costo_total: Optional[float] = None

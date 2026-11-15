@@ -1,0 +1,11 @@
+# Se sube con `railway up --no-gitignore` para incluir recursos/ y la base inicial
+# (que en GitHub no van). Esto es lo que NO se sube:
+.env
+.git/
+**/__pycache__/
+*.pyc
+frontend/node_modules/
+frontend/dist/
+legacy/
+backend/datos/
+scripts/

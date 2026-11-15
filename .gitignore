@@ -8,3 +8,6 @@ legacy/*.log
 
 # Datos internos de UPARSISTEM (no publicar)
 recursos/
+
+# Base inicial del despliegue (datos reales; solo va a Railway)
+despliegue/datos_iniciales/

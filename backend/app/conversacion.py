@@ -321,6 +321,6 @@ def avisar_aprobacion(db: Session, req: Requerimiento) -> None:
     curso = db.get(Curso, req.curso_id)
     if curso is None or any(m.datos.get("tipo") == "aprobado" for m in curso.mensajes):
         return
-    tiendas = sorted({o.proveedor_nombre for o in req.ordenes if o.estado in ("aprobada", "pagada", "recibida")})
+    tiendas = sorted({o.proveedor_nombre for o in req.ordenes if o.estado in ("aprobada", "pagada", "recibida", "recibida_novedad")})
     _decir(db, curso, f"Buenas noticias 🎉: financiera aprobó la compra de los materiales de *{curso.clase.nombre}* "
                       f"({req.consecutivo}). Se compran en: {', '.join(tiendas)}.", {"tipo": "aprobado"})

@@ -32,7 +32,7 @@ export interface Catalogos {
   estados_req: Record<string, string>
   estados_oc: Record<string, string>
   roles: Record<Rol, string>
-  flujo: { verificacion_area: boolean; horas_validez_precio: number; tolerancia_precio_pct: number; autonomo: boolean; umbral_habitual_pct: number }
+  flujo: { verificacion_area: boolean; horas_validez_precio: number; tolerancia_precio_pct: number; autonomo: boolean; elegir_solo: boolean; margen_preferido_pct: number; umbral_habitual_pct: number }
   academico: { periodo_actual: string; saludo: string }
 }
 
@@ -145,12 +145,15 @@ export interface Oferta {
   calificacion: number | null
   resenas: number | null
   notas: string[]
+  convenio?: string
   metodo: 'manual' | 'api_tienda' | 'marcado_estructurado' | 'navegador' | 'buscador' | 'historico'
   capturado_en: string
   verificacion: Verificacion | null
   relevancia: 'exacto' | 'equivalente' | 'relacionado' | 'descartado' | 'sin_clasificar'
   motivo: string
   unidades_paquete: number
+  presentacion?: string
+  comparable?: boolean
   precio_unitario: number | null
   paquetes_necesarios: number | null
   costo_total: number | null
@@ -275,6 +278,7 @@ export interface InformeVerificacion {
 
 export interface Orden extends OrdenResumen {
   proveedor_id: number | null
+  proveedor_responsabilidades: string[]
   proveedor_contacto: string
   observaciones: string
   retefuente_pct: number
@@ -317,6 +321,67 @@ export interface Proveedor {
   recurrente: boolean
   activo: boolean
   notas: string
+  preferido: boolean
+  convenio: string
+  tienda: string
+  whatsapp: string
+  tiene_rut?: boolean
+  tiene_certificado?: boolean
+}
+
+export type ResultadoPedido = 'cumplio' | 'cumplio_tras_devolucion' | 'no_cumplio_aceptado' | 'devolucion' | 'en_curso' | 'no_aplica'
+
+export interface PedidoProveedor {
+  id: number
+  numero: string
+  fecha: string
+  estado: string
+  estado_texto: string
+  requerimiento: string
+  requerimiento_id: number
+  total_pagar: number
+  resultado: ResultadoPedido
+  devuelto: boolean
+  dias_entrega: number | null
+  recibida_en: string | null
+  notas_recepcion: string
+  lineas: string[]
+  novedades: { accion: string; detalle: string; fecha: string; usuario: string }[]
+}
+
+export interface AnotacionProveedor {
+  id: number
+  tipo: 'observacion' | 'positiva' | 'negativa'
+  texto: string
+  fecha: string
+  autor: string
+  orden_id: number | null
+  orden: string
+  puede_borrar: boolean
+}
+
+export interface DocumentoProveedor { nombre: string; cargado_en: string | null }
+
+export interface FichaProveedor {
+  proveedor: Proveedor
+  documentos: { rut: DocumentoProveedor | null; certificado_bancario: DocumentoProveedor | null }
+  responsabilidades: string[]
+  resumen: {
+    pedidos: number
+    valor_total: number
+    evaluados: number
+    en_curso: number
+    cumplidos: number
+    aceptados_con_novedad: number
+    devoluciones: number
+    pct_cumplimiento: number | null
+    dias_entrega_promedio: number | null
+    ultima_compra: string | null
+    anotaciones_positivas: number
+    anotaciones_negativas: number
+  }
+  pedidos: PedidoProveedor[]
+  anotaciones: AnotacionProveedor[]
 }
 
 export interface Notificacion {
@@ -442,6 +507,34 @@ export interface FilaMemoria {
   clase_id: number | null
 }
 
+export interface NotaRuta {
+  id: number
+  texto: string
+  quitar: boolean
+  orden_id: number | null
+  linea_id: number | null
+  autor: string
+  creado_en: string
+}
+
+export interface LineaRuta {
+  id: number
+  descripcion: string
+  producto: string
+  cantidad: number
+  unidades_paquete: number
+  precio: number
+  total: number
+  url: string
+  imagen: string
+  metodo: string
+  verificado: string | null
+  quitada: boolean
+  motivo_quitada: string
+  nota_quitada_id: number | null
+  notas: NotaRuta[]
+}
+
 export interface ParadaRuta {
   orden_id: number
   orden: string
@@ -455,16 +548,44 @@ export interface ParadaRuta {
   telefono: string
   email: string
   sitio: string
+  convenio: string
   total_bruto: number
+  total_orden: number
   total_pagar: number
-  lineas: { descripcion: string; producto: string; cantidad: number; unidades_paquete: number; precio: number; total: number; url: string; imagen: string; metodo: string; verificado: string | null }[]
+  toda_quitada: boolean
+  lineas: LineaRuta[]
+  notas: NotaRuta[]
 }
 
 export interface Ruta {
   requerimiento: string
   destino: string
   paradas: ParadaRuta[]
+  notas: NotaRuta[]
   total: number
   listo: boolean
   texto: string
+}
+
+export interface MensajeWA {
+  de: 'agente' | 'proveedor'
+  texto: string
+  en: string
+}
+
+export interface SolicitudWA {
+  id: number
+  proveedor_id: number
+  proveedor: string
+  convenio: string
+  preferido: boolean
+  whatsapp: string
+  canal: 'simulado' | 'manual'
+  estado: 'enviada' | 'respondida' | 'cerrada'
+  items: { item_id: number; descripcion: string; cantidad: number; unidad: string }[]
+  mensajes: MensajeWA[]
+  registradas: number[]
+  enlace: string
+  enlace_whatsapp: string
+  creado_en: string
 }

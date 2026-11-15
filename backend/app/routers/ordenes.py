@@ -152,6 +152,7 @@ def pagar(oid: int, referencia: str = Form(..., min_length=2), soporte: Optional
 
 class Recepcion(BaseModel):
     cumple: bool
+    aceptar: bool = False  # no cumple, pero el pedido se queda (p. ej. por urgencia)
     notas: str = ""
 
 
@@ -160,8 +161,8 @@ def recepcion(oid: int, datos: Recepcion, u: Usuario = Depends(requiere("financi
               db: Session = Depends(obtener_sesion)):
     o = _oc(db, u, oid)
     if not datos.cumple and not datos.notas.strip():
-        raise HTTPException(400, "Describa qué no cumple para iniciar la devolución")
-    flujo.registrar_recepcion(db, o, u, datos.cumple, datos.notas)
+        raise HTTPException(400, "Describa qué no cumple")
+    flujo.registrar_recepcion(db, o, u, datos.cumple, datos.notas.strip(), datos.aceptar)
     db.commit()
     return oc_detalle(db, u, o)
 

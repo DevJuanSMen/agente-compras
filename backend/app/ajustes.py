@@ -71,7 +71,14 @@ CONFIG_INICIAL: dict = {
         # Tolerancia de cambio de precio entre la orden y la tienda.
         "tolerancia_precio_pct": 0.5,
         # v2: al terminar el estudio el agente elige y genera las ordenes solo.
+        # (Clave vieja; ya no se usa: la reemplaza "elegir_solo".)
         "autonomo": True,
+        # 2026-10-30: el agente NO elige solo. Deja su recomendacion y financiera
+        # escoge (puede preferir un proveedor con convenio aunque sea mas caro).
+        "elegir_solo": False,
+        # Un proveedor preferido (con convenio) se recomienda si no cuesta mas de
+        # este porcentaje sobre la opcion mas conveniente.
+        "margen_preferido_pct": 20,
         # El proveedor habitual se recomienda salvo que otra opcion verificada
         # sea mas barata por mas de este porcentaje.
         "umbral_habitual_pct": 15,

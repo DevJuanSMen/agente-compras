@@ -68,17 +68,25 @@ class ProveedorEntrada(BaseModel):
     recurrente: bool = True
     activo: bool = True
     notas: str = ""
+    preferido: bool = False
+    convenio: str = ""
+    tienda: str = ""
+    whatsapp: str = ""
 
 
 def proveedor_dict(p: Proveedor) -> dict:
     return {"id": p.id, "nombre": p.nombre, "tipo_identificacion": p.tipo_identificacion,
             "identificacion": p.identificacion, "dv": p.dv, "nit": p.nit_completo, "direccion": p.direccion,
             "ciudad": p.ciudad, "telefono": p.telefono, "email": p.email, "sitio_web": p.sitio_web,
-            "rubros": p.rubros or [], "recurrente": p.recurrente, "activo": p.activo, "notas": p.notas}
+            "rubros": p.rubros or [], "recurrente": p.recurrente, "activo": p.activo, "notas": p.notas,
+            "preferido": bool(p.preferido), "convenio": p.convenio or "", "tienda": p.tienda or "",
+            "whatsapp": p.whatsapp or "", "tiene_rut": "rut" in (p.documentos or {}),
+            "tiene_certificado": "certificado_bancario" in (p.documentos or {})}
 
 
 @router.get("/proveedores")
 def proveedores(q: str = "", ciudad: str = "", solo_activos: bool = True, limite: int = 400,
+                solo_preferidos: bool = False, rubro: str = "",
                 _: Usuario = Depends(usuario_actual), db: Session = Depends(obtener_sesion)):
     consulta = select(Proveedor).order_by(Proveedor.nombre)
     if solo_activos:
@@ -89,13 +97,22 @@ def proveedores(q: str = "", ciudad: str = "", solo_activos: bool = True, limite
                                       Proveedor.email.ilike(like), Proveedor.notas.ilike(like)))
     if ciudad:
         consulta = consulta.where(Proveedor.ciudad.ilike(f"%{ciudad}%"))
-    return [proveedor_dict(p) for p in db.scalars(consulta.limit(min(limite, 1000)))]
+    if solo_preferidos:
+        consulta = consulta.where(Proveedor.preferido.is_(True))
+    filas = list(db.scalars(consulta.limit(min(limite, 1000))))
+    if rubro:  # JSON: se filtra en Python
+        filas = [p for p in filas if rubro in (p.rubros or [])]
+    # Preferidos primero: son los que financiera busca mas.
+    filas.sort(key=lambda p: not p.preferido)
+    return [proveedor_dict(p) for p in filas]
 
 
 @router.post("/proveedores")
 def crear_proveedor(datos: ProveedorEntrada, u: Usuario = Depends(requiere("financiera")),
                     db: Session = Depends(obtener_sesion)):
-    p = Proveedor(**datos.model_dump())
+    from ..cotizacion_wa import normalizar_whatsapp
+
+    p = Proveedor(**{**datos.model_dump(), "whatsapp": normalizar_whatsapp(datos.whatsapp)})
     db.add(p)
     db.flush()
     servicios.registrar(db, "proveedor", p.id, u, "creado", p.nombre)
@@ -109,7 +126,9 @@ def editar_proveedor(pid: int, datos: ProveedorEntrada, u: Usuario = Depends(req
     p = db.get(Proveedor, pid)
     if not p:
         raise HTTPException(404, "Proveedor no encontrado")
-    for k, v in datos.model_dump().items():
+    from ..cotizacion_wa import normalizar_whatsapp
+
+    for k, v in {**datos.model_dump(), "whatsapp": normalizar_whatsapp(datos.whatsapp)}.items():
         setattr(p, k, v)
     servicios.registrar(db, "proveedor", p.id, u, "editado", p.nombre)
     db.commit()
@@ -191,7 +210,7 @@ def tablero(u: Usuario = Depends(usuario_actual), db: Session = Depends(obtener_
     if ve_todo:
         tarea("aprobar", "Órdenes por aprobar", [oc_resumen(o) for o in ordenes if o.estado == "pendiente_aprobacion"], "oc")
         tarea("ayuda", "El agente necesita ayuda", [req_resumen(r) for r in reqs if r.estado == "estudio_listo"], "req")
-        tarea("pagar", "Por pagar", [oc_resumen(o) for o in ordenes if o.estado == "aprobada"], "oc")
+        tarea("pagar", "Por pagar", [oc_resumen(o) for o in ordenes if o.por_pagar], "oc")
         tarea("recibir", "Por recibir", [oc_resumen(o) for o in ordenes if o.estado == "pagada"], "oc")
     tarea("conversar", "Conversaciones esperando al profesor",
           [curso_dict(c) for c in cursos if c.estado == "conversando"], "curso")
@@ -200,7 +219,7 @@ def tablero(u: Usuario = Depends(usuario_actual), db: Session = Depends(obtener_
 
     inicio_mes = datetime.now(timezone.utc).replace(day=1, hour=0, minute=0, second=0, microsecond=0)
     aware = lambda d: d if d.tzinfo else d.replace(tzinfo=timezone.utc)  # noqa: E731
-    aprobadas_mes = [o for o in ordenes if o.estado in ("aprobada", "pagada", "recibida") and o.aprobada_en
+    aprobadas_mes = [o for o in ordenes if o.estado in ("aprobada", "pagada", "recibida", "recibida_novedad") and o.aprobada_en
                      and aware(o.aprobada_en) >= inicio_mes]
     estudios = db.scalars(select(EstudioMercado).where(EstudioMercado.estado == "listo")
                           .order_by(EstudioMercado.terminado_en.desc()).limit(50)).all()
@@ -246,9 +265,13 @@ def tablero(u: Usuario = Depends(usuario_actual), db: Session = Depends(obtener_
 # --- Archivos subidos -------------------------------------------------------
 @router.get("/archivos/{ruta:path}")
 def archivo(ruta: str, token: str = Query(...), db: Session = Depends(obtener_sesion)):
-    if not usuario_por_token(token, db):
+    u = usuario_por_token(token, db)
+    if not u:
         raise HTTPException(401, "Sesión vencida")
     destino = (DIR_ARCHIVOS / ruta).resolve()
     if DIR_ARCHIVOS.resolve() not in destino.parents or not destino.is_file():
+        raise HTTPException(404, "Archivo no encontrado")
+    # RUT y certificados bancarios: solo financiera.
+    if destino.relative_to(DIR_ARCHIVOS.resolve()).parts[0].lower() == "proveedores" and not u.tiene("financiera"):
         raise HTTPException(404, "Archivo no encontrado")
     return FileResponse(destino, media_type=mimetypes.guess_type(destino.name)[0] or "application/octet-stream")

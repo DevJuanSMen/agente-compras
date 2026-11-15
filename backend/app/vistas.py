@@ -6,7 +6,7 @@ from sqlalchemy.orm import Session
 
 from . import flujo
 from .modelos import (
-    ESTADOS_OC, ESTADOS_REQ, CotizacionManual, Evento, Factura, OrdenCompra, Requerimiento, Usuario,
+    ESTADOS_OC, ESTADOS_REQ, CotizacionManual, Evento, Factura, OrdenCompra, Proveedor, Requerimiento, Usuario,
 )
 
 
@@ -147,7 +147,7 @@ def acciones_oc(u: Usuario, o: OrdenCompra) -> list[str]:
     a = []
     if o.estado == "pendiente_aprobacion" and u.tiene("financiera"):
         a += ["aprobar", "rechazar", "reverificar", "editar", "anular"]
-    if o.estado == "aprobada" and u.tiene("financiera"):
+    if o.por_pagar and u.tiene("financiera"):
         a += ["pagar"]
     if o.estado in ("aprobada", "pagada", "devolucion") and u.tiene("financiera"):
         a += ["recibir"]
@@ -158,8 +158,10 @@ def acciones_oc(u: Usuario, o: OrdenCompra) -> list[str]:
 
 def oc_detalle(db: Session, u: Usuario, o: OrdenCompra) -> dict:
     d = oc_resumen(o)
+    proveedor = db.get(Proveedor, o.proveedor_id) if o.proveedor_id else None
     d.update({
         "proveedor_id": o.proveedor_id, "proveedor_contacto": o.proveedor_contacto,
+        "proveedor_responsabilidades": (proveedor.responsabilidades or []) if proveedor else [],
         "observaciones": o.observaciones, "retefuente_pct": o.retefuente_pct, "reteica_x_mil": o.reteica_x_mil,
         "total_bruto": o.total_bruto, "descuentos": o.descuentos, "subtotal": o.subtotal, "iva_total": o.iva_total,
         "retefuente": o.retefuente, "reteica": o.reteica, "motivo_rechazo": o.motivo_rechazo,

@@ -136,7 +136,9 @@ def cuadro_comparativo(req: Requerimiento, filas: list[dict], empresa: dict, fir
             _celda(ws, f"M{fila}", sel.get("precio_unitario") or sel.get("precio"), formato=MONEDA)
             _celda(ws, f"N{fila}", f"=E{fila}*M{fila}", formato=MONEDA)
             obs = f"{sel.get('tienda')}: {sel.get('titulo', '')[:90]}"
-            if sel.get("unidades_paquete", 1) != 1:
+            if sel.get("presentacion"):
+                obs += f" (presentación {sel['presentacion']})"
+            elif sel.get("unidades_paquete", 1) != 1:
                 obs += f" (presentación x{sel['unidades_paquete']:g})"
             _celda(ws, f"O{fila}", obs)
         else:

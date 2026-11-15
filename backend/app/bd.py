@@ -56,3 +56,32 @@ def sesion():
         raise
     finally:
         s.close()
+
+
+def migrar_columnas() -> list[str]:
+    """Agrega a tablas existentes las columnas nuevas de los modelos.
+
+    `create_all` crea tablas pero no altera las que ya existen; para no perder
+    datos de una base en uso, aqui se agregan con ALTER TABLE las que falten
+    (con su valor por defecto). No borra ni cambia columnas.
+    """
+    from sqlalchemy import inspect, text
+
+    agregadas: list[str] = []
+    insp = inspect(motor)
+    with motor.begin() as cx:
+        for tabla in Base.metadata.sorted_tables:
+            if not insp.has_table(tabla.name):
+                continue
+            existentes = {c["name"] for c in insp.get_columns(tabla.name)}
+            for col in tabla.columns:
+                if col.name in existentes:
+                    continue
+                tipo = col.type.compile(dialect=motor.dialect)
+                defecto = ""
+                if col.default is not None and getattr(col.default, "is_scalar", False):
+                    v = col.default.arg
+                    defecto = f" DEFAULT {int(v) if isinstance(v, bool) else repr(v) if isinstance(v, str) else v}"
+                cx.execute(text(f'ALTER TABLE "{tabla.name}" ADD COLUMN "{col.name}" {tipo}{defecto}'))
+                agregadas.append(f"{tabla.name}.{col.name}")
+    return agregadas
