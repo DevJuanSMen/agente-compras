@@ -12,7 +12,7 @@ from fastapi.staticfiles import StaticFiles
 from . import VERSION
 from .ajustes import DIR_FRONTEND
 from .bd import Base, Sesion, migrar_columnas, motor
-from .routers import clases, general, memoria, ordenes, proveedores, publico, requerimientos, usuarios
+from .routers import clases, general, historico, memoria, ordenes, proveedores, publico, requerimientos, usuarios
 from .semilla import sembrar
 from .trabajador import trabajador
 
@@ -38,6 +38,7 @@ app.add_middleware(CORSMiddleware, allow_origins=["http://localhost:5173", "http
                    allow_methods=["*"], allow_headers=["*"])
 
 for r in (usuarios.router, requerimientos.router, ordenes.router, general.router, clases.router, memoria.router,
+          historico.router,
           proveedores.router, publico.router):
     app.include_router(r)
 

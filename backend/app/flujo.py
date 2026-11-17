@@ -27,7 +27,7 @@ from sqlalchemy.orm import Session
 from agente_compras.mercado.estudio import verificar_oferta
 from agente_compras.mercado.modelos import Oferta
 
-from . import memoria, servicios
+from . import memoria, retenciones, servicios
 from .calculos import recalcular
 from .modelos import (
     RECIBIDAS, CotizacionManual, EstudioMercado, Factura, ItemRequerimiento, LineaOrden, OrdenCompra, Proveedor,
@@ -196,6 +196,7 @@ def seleccionar(db: Session, req: Requerimiento, item: ItemRequerimiento, oferta
                                  "cárguela como cotización de proveedor.")
     item.seleccion = oferta.model_dump(mode="json")
     item.excluido = False
+    item.pendiente = False
     servicios.registrar(db, "requerimiento", req.id, usuario, "opcion_seleccionada",
                         f"Ítem {item.orden + 1}: {oferta.tienda} - {oferta.titulo[:80]} "
                         f"(${oferta.precio:,.0f})".replace(",", "."))
@@ -267,16 +268,29 @@ def verificar_selecciones(items: list[ItemRequerimiento]) -> list[dict]:
     return informes
 
 
+def items_en_ordenes(req: Requerimiento) -> set[int]:
+    """Items que ya van en una orden vigente del requerimiento (no se repiten)."""
+    return {l.item_id for o in req.ordenes if o.estado not in ("anulada", "rechazada")
+            for l in o.lineas if l.item_id}
+
+
 def generar_ordenes(db: Session, req: Requerimiento, usuario: Usuario, *, forma_pago: str,
-                    observaciones: str, confirmar_cambios: bool) -> dict:
+                    observaciones: str, confirmar_cambios: bool, dejar_pendientes: bool = False) -> dict:
     exigir_estado(req, "estudio_listo")
-    items = [i for i in req.items if not i.excluido]
-    sin_eleccion = [i for i in items if not i.seleccion]
-    if sin_eleccion:
-        raise HTTPException(400, "Faltan ítems por elegir: " + ", ".join(
-            str(i.orden + 1) for i in sin_eleccion) + ". Elija una opción o exclúyalos.")
+    ya = items_en_ordenes(req)
+    candidatos = [i for i in req.items if not i.excluido and i.id not in ya]
+    sin_eleccion = [i for i in candidatos if not i.seleccion]
+    items = [i for i in candidatos if i.seleccion]
+    if sin_eleccion and not dejar_pendientes:
+        # A veces no aparece ninguna referencia ni en la web ni con los proveedores: la
+        # orden se puede generar sin esos items, que quedan pendientes.
+        raise HTTPException(409, detail={
+            "mensaje": f"{len(sin_eleccion)} ítem(s) no tienen opción elegida. Puede generar las órdenes sin ellos: "
+                       "quedan pendientes y luego los cotiza en un requerimiento nuevo.",
+            "sin_eleccion": [{"item_id": i.id, "orden": i.orden + 1, "descripcion": i.descripcion,
+                              "cantidad": i.cantidad, "unidad": i.unidad} for i in sin_eleccion]})
     if not items:
-        raise HTTPException(400, "No hay ítems para comprar")
+        raise HTTPException(400, "No hay ítems con opción elegida para comprar")
 
     # Re-verificacion en tienda justo antes de comprometer el dinero.
     informes = verificar_selecciones(items)
@@ -301,7 +315,10 @@ def generar_ordenes(db: Session, req: Requerimiento, usuario: Usuario, *, forma_
                        "para esos ítems (o una cotización de proveedor).",
             "cambios": [{"item_id": c["item_id"], "detalle": c["detalle"], "agotado": True} for c in agotados]})
 
+    for i in candidatos:
+        i.pendiente = not i.seleccion
     imp = servicios.config(db, "impuestos")
+    iva_defecto = float(imp.get("iva_defecto_pct", 19) or 0)
     grupos: dict[str, list[ItemRequerimiento]] = {}
     for i in items:
         sel = i.seleccion
@@ -341,6 +358,7 @@ def generar_ordenes(db: Session, req: Requerimiento, usuario: Usuario, *, forma_
             verificacion={"informes": [por_item[i.id] | {"oferta": None} for i in grupo],
                           "momento": _ahora().isoformat()},
         )
+        iva_linea = retenciones.iva_proveedor(proveedor, iva_defecto)
         for n, i in enumerate(grupo):
             sel = i.seleccion
             paquetes = sel.get("paquetes_necesarios") or i.cantidad
@@ -352,10 +370,12 @@ def generar_ordenes(db: Session, req: Requerimiento, usuario: Usuario, *, forma_
                 desc += f" (PRESENTACIÓN X{unidades:g})"
             oc.lineas.append(LineaOrden(
                 item_id=i.id, posicion=n, descripcion=desc[:500], cantidad=float(paquetes),
-                vr_unitario=float(sel["precio"]), iva_pct=imp["iva_pct"], rete_pct=imp["retefuente_pct"],
+                vr_unitario=float(sel["precio"]), iva_pct=iva_linea, rete_pct=0,
+                iva_incluido=_precio_con_iva(db, sel), tipo=retenciones.tipo_de_unidad(i.unidad),
                 url_fuente=sel.get("url", ""), oferta=sel,
             ))
-        recalcular(oc, imp.get("base_minima_retencion", 0))
+        oc.retenciones = retenciones.por_defecto(db, oc, proveedor)
+        recalcular(oc)
         db.add(oc)
         creadas.append(oc)
 
@@ -363,6 +383,10 @@ def generar_ordenes(db: Session, req: Requerimiento, usuario: Usuario, *, forma_
     db.flush()
     resumen = ", ".join(f"{o.numero} ({o.proveedor_nombre}: ${o.total_pagar:,.0f})" for o in creadas)
     servicios.registrar(db, "requerimiento", req.id, usuario, "ordenes_generadas", resumen.replace(",", "."))
+    if sin_eleccion:
+        servicios.registrar(db, "requerimiento", req.id, usuario, "items_pendientes",
+                            "Sin opción comprable: " + "; ".join(f"{i.orden + 1}. {i.descripcion[:60]}"
+                                                                 for i in sin_eleccion))
     for o in creadas:
         servicios.registrar(db, "orden", o.id, usuario, "creada", f"{len(o.lineas)} línea(s)")
     servicios.notificar(db, servicios.usuarios_con_rol(db, "financiera"),
@@ -372,7 +396,22 @@ def generar_ordenes(db: Session, req: Requerimiento, usuario: Usuario, *, forma_
                         "/ordenes?estado=pendiente_aprobacion", excluir=usuario)
     servicios.notificar(db, [req.solicitante], f"Su requerimiento {req.consecutivo} pasó a aprobación de pago",
                         "", _enlace(req), excluir=usuario)
-    return {"ordenes": [o.id for o in creadas], "cambios_confirmados": len(cambios)}
+    return {"ordenes": [o.id for o in creadas], "cambios_confirmados": len(cambios),
+            "pendientes": [i.id for i in sin_eleccion]}
+
+
+def _precio_con_iva(db: Session, sel: dict) -> bool:
+    """Los precios de tienda y de la ultima compra traen IVA. Una cotizacion formal
+    dice si lo incluye."""
+    if sel.get("fuente") == "manual" and str(sel.get("id", "")).startswith("manual-"):
+        try:
+            c = db.get(CotizacionManual, int(str(sel["id"]).split("-")[1]))
+        except ValueError:
+            c = None
+        if c is not None:
+            return bool(c.incluye_iva)
+        return "No incluye IVA" not in (sel.get("notas") or [])
+    return True
 
 
 def reverificar_orden(db: Session, oc: OrdenCompra, usuario: Usuario | None) -> dict:
@@ -568,5 +607,7 @@ def reabrir(db: Session, req: Requerimiento, usuario: Usuario) -> None:
         if o.estado == "pendiente_aprobacion":
             o.estado = "anulada"
             o.motivo_rechazo = "Reabierto por financiera para cambiar opciones"
+    for i in req.items:
+        i.pendiente = False
     req.estado = "estudio_listo"
     servicios.registrar(db, "requerimiento", req.id, usuario, "reabierto", "Cambio de opciones")

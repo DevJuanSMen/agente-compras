@@ -4,7 +4,8 @@ from __future__ import annotations
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from . import flujo
+from . import flujo, retenciones
+from .calculos import partes_linea
 from .modelos import (
     ESTADOS_OC, ESTADOS_REQ, CotizacionManual, Evento, Factura, OrdenCompra, Proveedor, Requerimiento, Usuario,
 )
@@ -63,7 +64,8 @@ def item_dict(i) -> dict:
             "descripcion": i.descripcion, "especificaciones": i.especificaciones,
             "marca_preferida": i.marca_preferida, "acepta_equivalentes": i.acepta_equivalentes,
             "observaciones": i.observaciones, "imagen": i.imagen, "seleccion": i.seleccion,
-            "excluido": i.excluido, "memoria": i.memoria}
+            "excluido": i.excluido, "memoria": i.memoria, "pendiente": bool(i.pendiente),
+            "recompra_linea_id": i.recompra_linea_id}
 
 
 def eventos(db: Session, entidad: str, entidad_id: int) -> list[dict]:
@@ -162,9 +164,12 @@ def oc_detalle(db: Session, u: Usuario, o: OrdenCompra) -> dict:
     d.update({
         "proveedor_id": o.proveedor_id, "proveedor_contacto": o.proveedor_contacto,
         "proveedor_responsabilidades": (proveedor.responsabilidades or []) if proveedor else [],
+        "proveedor_fiscal": retenciones.perfil_fiscal(proveedor),
         "observaciones": o.observaciones, "retefuente_pct": o.retefuente_pct, "reteica_x_mil": o.reteica_x_mil,
         "total_bruto": o.total_bruto, "descuentos": o.descuentos, "subtotal": o.subtotal, "iva_total": o.iva_total,
         "retefuente": o.retefuente, "reteica": o.reteica, "motivo_rechazo": o.motivo_rechazo,
+        "retenciones": o.retenciones, "reteiva": o.reteiva or 0, "otras_retenciones": o.otras_retenciones or 0,
+        "total_retenciones": o.total_retenciones or 0,
         "verificacion": o.verificacion, "referencia_pago": o.referencia_pago, "soporte_pago": o.soporte_pago,
         "notas_recepcion": o.notas_recepcion,
         "creada_por": o.creada_por.nombre if o.creada_por else "",
@@ -175,6 +180,9 @@ def oc_detalle(db: Session, u: Usuario, o: OrdenCompra) -> dict:
         "lineas": [{"id": l.id, "posicion": l.posicion, "item_id": l.item_id, "descripcion": l.descripcion,
                     "cantidad": l.cantidad, "vr_unitario": l.vr_unitario, "descuento": l.descuento,
                     "iva_pct": l.iva_pct, "rete_pct": l.rete_pct, "total": l.total, "url_fuente": l.url_fuente,
+                    "iva_incluido": bool(l.iva_incluido), "tipo": l.tipo or "bien", "base": l.base or 0,
+                    "iva_valor": l.iva_valor or 0, "vr_unitario_base": partes_linea(l)["vr_unitario_base"],
+                    "descuento_base": partes_linea(l)["descuento_sin_iva"],
                     "tienda": (l.oferta or {}).get("tienda", ""), "titulo": (l.oferta or {}).get("titulo", ""),
                     "verificacion": (l.oferta or {}).get("verificacion")} for l in o.lineas],
         "facturas": [factura_dict(f) for f in o.facturas],

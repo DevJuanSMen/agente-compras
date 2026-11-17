@@ -57,7 +57,8 @@ def construir(db: Session, req: Requerimiento) -> dict:
             "convenio": prov.convenio if prov and prov.preferido else "",
             "sitio": (prov.sitio_web if prov and prov.sitio_web else "") or
                      next((l["url"] for l in lineas if l["url"]), ""),
-            "lineas": lineas, "total_bruto": vigente, "total_orden": oc.total_bruto, "total_pagar": oc.total_pagar,
+            "lineas": lineas, "total_bruto": vigente, "total_orden": sum(x["total"] for x in lineas),
+            "total_pagar": oc.total_pagar,
             "toda_quitada": bool(lineas) and all(x["quitada"] for x in lineas),
             "notas": [vista_nota(n) for n in notas if n.orden_id == oc.id and not n.linea_id],
         })

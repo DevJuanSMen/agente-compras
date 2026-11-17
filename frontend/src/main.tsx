@@ -20,6 +20,7 @@ import { Entrar } from './paginas/Entrar'
 import { Facturas } from './paginas/Facturas'
 import { FichaProveedor } from './paginas/FichaProveedor'
 import { FormRequerimiento } from './paginas/FormRequerimiento'
+import { Historico } from './paginas/Historico'
 import { Memoria } from './paginas/Memoria'
 import { Ordenes } from './paginas/Ordenes'
 import { Proveedores } from './paginas/Proveedores'
@@ -61,6 +62,7 @@ createRoot(document.getElementById('root')!).render(
               <Route path="memoria" element={<Memoria />} />
               <Route path="ordenes" element={<Ordenes />} />
               <Route path="ordenes/:id" element={<DetalleOrden />} />
+              <Route path="historico" element={<Historico />} />
               <Route path="facturas" element={<Facturas />} />
               <Route path="proveedores" element={<Proveedores />} />
               <Route path="proveedores/:id" element={<FichaProveedor />} />

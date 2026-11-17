@@ -58,6 +58,11 @@ export const COLOR_ESTADO: Record<string, string> = {
 }
 
 export const TEXTO_ACCION: Record<string, string> = {
+  items_pendientes: 'Generó las órdenes dejando ítems pendientes',
+  recompra_creada: 'Creó una recompra',
+  rut_leido: 'Leyó el RUT',
+  rut_revisado: 'Revisó los datos del RUT',
+  rut_aplicado: 'Pasó los datos del RUT a la ficha',
   creado: 'Creó el requerimiento',
   editado: 'Editó el requerimiento',
   enviado: 'Envió el requerimiento',

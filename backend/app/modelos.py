@@ -134,6 +134,10 @@ class ItemRequerimiento(Base):
     excluido: Mapped[bool] = mapped_column(Boolean, default=False)  # no se compra
     # Lo que el agente recordo de compras anteriores (proveedor habitual, precio).
     memoria: Mapped[Optional[dict]] = mapped_column(JSON, nullable=True)
+    # Quedo sin opcion comprable al generar las ordenes: no se compro en esta ronda.
+    pendiente: Mapped[bool] = mapped_column(Boolean, default=False)
+    # Recompra: linea de la orden de la que se copio el item.
+    recompra_linea_id: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
 
     requerimiento: Mapped[Requerimiento] = relationship(back_populates="items")
 
@@ -211,6 +215,9 @@ class Proveedor(Base):
     # {"rut" | "certificado_bancario": {"archivo", "nombre", "cargado_en"}}. Solo financiera.
     documentos: Mapped[Optional[dict]] = mapped_column(JSON, default=dict, nullable=True)
     responsabilidades: Mapped[Optional[list]] = mapped_column(JSON, default=list, nullable=True)  # lista de textos
+    # Lo que se leyo del RUT cargado (ver rut.py): NIT, responsabilidades fiscales,
+    # autorretenedor, etc. Financiera lo puede corregir; el PDF queda en `documentos`.
+    rut_datos: Mapped[Optional[dict]] = mapped_column(JSON, nullable=True)
     creado_en: Mapped[datetime] = mapped_column(FechaUTC(), default=ahora)
 
     @property
@@ -316,6 +323,13 @@ class OrdenCompra(Base):
     retefuente: Mapped[float] = mapped_column(Float, default=0)
     reteica: Mapped[float] = mapped_column(Float, default=0)
     total_pagar: Mapped[float] = mapped_column(Float, default=0)
+    # Retenciones aplicadas (ver retenciones.py): [{id, nombre, tipo, tarifa, unidad,
+    # base_minima, lineas: [posiciones], base, valor, nota}]. None = orden anterior al
+    # cambio, que se calcula con retefuente_pct por linea y reteica_x_mil.
+    retenciones: Mapped[Optional[list]] = mapped_column(JSON, nullable=True)
+    reteiva: Mapped[float] = mapped_column(Float, default=0)
+    otras_retenciones: Mapped[float] = mapped_column(Float, default=0)
+    total_retenciones: Mapped[float] = mapped_column(Float, default=0)
 
     verificacion: Mapped[dict] = mapped_column(JSON, default=dict)  # ultimo informe de precios
     verificada_en: Mapped[Optional[datetime]] = mapped_column(FechaUTC(), nullable=True)
@@ -361,6 +375,12 @@ class LineaOrden(Base):
     iva_pct: Mapped[float] = mapped_column(Float, default=0)
     rete_pct: Mapped[float] = mapped_column(Float, default=0)
     total: Mapped[float] = mapped_column(Float, default=0)
+    # IVA discriminado: si el valor unitario ya trae el IVA (precio de tienda), la base
+    # se saca dividiendo; si no (cotizacion sin IVA), el IVA se suma.
+    iva_incluido: Mapped[bool] = mapped_column(Boolean, default=False)
+    tipo: Mapped[str] = mapped_column(String(20), default="bien")  # bien | servicio
+    base: Mapped[float] = mapped_column(Float, default=0)  # valor sin IVA, despues del descuento
+    iva_valor: Mapped[float] = mapped_column(Float, default=0)
     url_fuente: Mapped[str] = mapped_column(String(600), default="")
     oferta: Mapped[dict] = mapped_column(JSON, default=dict)
 

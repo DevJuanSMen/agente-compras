@@ -34,6 +34,41 @@ export interface Catalogos {
   roles: Record<Rol, string>
   flujo: { verificacion_area: boolean; horas_validez_precio: number; tolerancia_precio_pct: number; autonomo: boolean; elegir_solo: boolean; margen_preferido_pct: number; umbral_habitual_pct: number }
   academico: { periodo_actual: string; saludo: string }
+  retenciones: ConceptoRetencion[]
+  tipos_retencion: Record<TipoRetencion, string>
+  iva_defecto_pct: number
+}
+
+export type TipoRetencion = 'renta' | 'iva' | 'ica' | 'otra'
+
+/** Concepto del catálogo de retenciones (lista libre de la configuración). */
+export interface ConceptoRetencion {
+  id: string
+  nombre: string
+  tipo: TipoRetencion
+  tarifa: number
+  unidad: 'pct' | 'x_mil'
+  base_minima: number
+  aplica_a: 'bienes' | 'servicios' | 'todos'
+  por_defecto: boolean
+}
+
+/** Retención aplicada en una orden: a qué líneas (posiciones) y cuánto dio. */
+export interface RetencionOrden extends Omit<ConceptoRetencion, 'por_defecto'> {
+  por_defecto?: boolean
+  lineas: number[]
+  base: number
+  valor: number
+  nota: string
+}
+
+export interface PerfilFiscal {
+  tiene_rut: boolean
+  autorretenedor: boolean | null
+  regimen_simple: boolean | null
+  responsable_iva: boolean | null
+  gran_contribuyente: boolean | null
+  revisado: boolean
 }
 
 export interface Item {
@@ -51,6 +86,8 @@ export interface Item {
   seleccion: Oferta | null
   excluido: boolean
   memoria: Sugerencia | null
+  pendiente: boolean
+  recompra_linea_id: number | null
 }
 
 export interface Sugerencia {
@@ -93,7 +130,7 @@ export interface RequerimientoResumen {
   creado_en: string
   estudio: EstudioResumen | null
   total_ordenes: number
-  origen: 'manual' | 'clase'
+  origen: 'manual' | 'clase' | 'recompra'
   curso_id: number | null
   documento: string
 }
@@ -248,6 +285,12 @@ export interface LineaOrden {
   tienda: string
   titulo: string
   verificacion: Verificacion | null
+  iva_incluido: boolean
+  tipo: 'bien' | 'servicio'
+  base: number
+  iva_valor: number
+  vr_unitario_base: number
+  descuento_base: number
 }
 
 export interface Factura {
@@ -279,6 +322,11 @@ export interface InformeVerificacion {
 export interface Orden extends OrdenResumen {
   proveedor_id: number | null
   proveedor_responsabilidades: string[]
+  proveedor_fiscal: PerfilFiscal
+  retenciones: RetencionOrden[] | null
+  reteiva: number
+  otras_retenciones: number
+  total_retenciones: number
   proveedor_contacto: string
   observaciones: string
   retefuente_pct: number
@@ -327,6 +375,7 @@ export interface Proveedor {
   whatsapp: string
   tiene_rut?: boolean
   tiene_certificado?: boolean
+  fiscal?: PerfilFiscal
 }
 
 export type ResultadoPedido = 'cumplio' | 'cumplio_tras_devolucion' | 'no_cumplio_aceptado' | 'devolucion' | 'en_curso' | 'no_aplica'
@@ -366,6 +415,7 @@ export interface FichaProveedor {
   proveedor: Proveedor
   documentos: { rut: DocumentoProveedor | null; certificado_bancario: DocumentoProveedor | null }
   responsabilidades: string[]
+  rut: DatosRut | null
   resumen: {
     pedidos: number
     valor_total: number
@@ -588,4 +638,75 @@ export interface SolicitudWA {
   enlace: string
   enlace_whatsapp: string
   creado_en: string
+}
+
+export interface ResponsabilidadRut { codigo: string; descripcion: string; nombre?: string }
+
+export interface DatosRut {
+  error?: string
+  nit: string
+  dv: string
+  tipo_contribuyente: string
+  razon_social: string
+  nombre_comercial: string
+  sigla: string
+  pais: string
+  departamento: string
+  ciudad: string
+  direccion: string
+  email: string
+  telefono: string
+  actividad_principal: string
+  actividades_secundarias: string[]
+  responsabilidades: ResponsabilidadRut[]
+  fecha_documento: string
+  numero_formulario: string
+  autorretenedor: boolean
+  gran_contribuyente: boolean
+  regimen_simple: boolean
+  responsable_iva: boolean | null
+  agente_retencion_iva: boolean
+  facturador_electronico: boolean
+  obligado_contabilidad: boolean
+  metodo: string
+  extraido_en: string
+  revisado: boolean
+  revisado_por?: string
+  revisado_en?: string
+  avisos: string[]
+  diferencias: string[]
+  codigos: Record<string, string>
+}
+
+/** Una línea de orden ya comprada (histórico de productos). */
+export interface ProductoHistorico {
+  linea_id: number
+  orden_id: number
+  orden: string
+  estado: string
+  estado_texto: string
+  fecha: string
+  requerimiento_id: number
+  requerimiento: string
+  area: string
+  destino: string
+  descripcion: string
+  especificaciones: string
+  programa: string
+  descripcion_orden: string
+  cantidad_pedida: number
+  unidad: string
+  cantidad: number
+  vr_unitario: number
+  total: number
+  presentacion: string
+  proveedor_id: number | null
+  proveedor_nombre: string
+  proveedor_nit: string
+  tienda: string
+  producto: string
+  url: string
+  canal: string
+  metodo: string
+  recomprable_directo: boolean
 }

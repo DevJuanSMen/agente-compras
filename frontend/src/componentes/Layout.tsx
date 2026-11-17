@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query'
 import {
-  BookOpenCheck, Brain, Building2, ClipboardList, LayoutDashboard, LogOut, Menu, Receipt, Settings,
+  BookOpenCheck, Brain, Building2, ClipboardList, History, LayoutDashboard, LogOut, Menu, Receipt, Settings,
   ShoppingCart, UserRound, Users, X,
 } from 'lucide-react'
 import { useState, type ReactNode } from 'react'
@@ -27,6 +27,7 @@ const GRUPOS: Grupo[] = [
   {
     titulo: 'Financiera', enlaces: [
       { a: '/ordenes', texto: 'Órdenes de compra', icono: <ShoppingCart className="size-[18px]" />, roles: ['financiera'] },
+      { a: '/historico', texto: 'Histórico de productos', icono: <History className="size-[18px]" />, roles: ['financiera'] },
       { a: '/facturas', texto: 'Facturas', icono: <Receipt className="size-[18px]" />, roles: ['financiera'] },
       { a: '/proveedores', texto: 'Proveedores', icono: <Building2 className="size-[18px]" />, roles: ['financiera'] },
     ],

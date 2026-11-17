@@ -110,7 +110,7 @@ export function Modal({ abierto, alCerrar, titulo, children, pie, ancho = 'max-w
   return (
     <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-black/60 p-4 backdrop-blur-sm sm:items-center"
          onMouseDown={(e) => e.target === e.currentTarget && alCerrar()}>
-      <div className={`w-full ${ancho} animate-aparecer rounded-2xl border border-slate-200 bg-panel-solido shadow-2xl`}>
+      <div className={`w-full min-w-0 ${ancho} animate-aparecer rounded-2xl border border-slate-200 bg-panel-solido shadow-2xl`}>
         <header className="flex items-center justify-between border-b border-slate-100 px-5 py-3.5">
           <h3 className="font-semibold text-slate-900">{titulo}</h3>
           <button onClick={alCerrar} className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700" aria-label="Cerrar">

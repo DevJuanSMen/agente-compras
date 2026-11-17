@@ -1,16 +1,17 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { Activity, Save } from 'lucide-react'
+import { Activity, Plus, Save, Trash2 } from 'lucide-react'
 import { useEffect, useState, type ReactNode } from 'react'
 import { toast } from 'sonner'
 import { api } from '../api'
 import { Aviso, Boton, Campo, Cargando, EncabezadoPagina, Tarjeta } from '../componentes/ui'
-import type { Catalogos } from '../tipos'
+import type { Catalogos, ConceptoRetencion } from '../tipos'
 
 type Config = {
   empresa: Record<string, string>
   flujo: { verificacion_area: boolean; horas_validez_precio: number; tolerancia_precio_pct: number; autonomo: boolean; elegir_solo: boolean; margen_preferido_pct: number; umbral_habitual_pct: number }
   academico: { periodo_actual: string; saludo: string }
-  impuestos: { iva_pct: number; retefuente_pct: number; reteica_x_mil: number; base_minima_retencion: number }
+  impuestos: { iva_pct: number; retefuente_pct: number; reteica_x_mil: number; base_minima_retencion: number; iva_defecto_pct: number }
+  retenciones: ConceptoRetencion[]
   consecutivos: Record<string, string | number>
   estudio: { fuentes_por_defecto: string[]; auto_fuentes: boolean; peso_precio: number; verificar_top: number; usar_navegador: boolean }
   firmas: Record<string, string>
@@ -94,16 +95,17 @@ export function Configuracion() {
           {pie('academico')}
         </Tarjeta>
 
-        <Tarjeta titulo="Impuestos por defecto de la orden">
+        <Tarjeta titulo="IVA de las órdenes">
           <div className="grid gap-3 sm:grid-cols-2">
-            <Campo etiqueta="Impto. cargo / IVA (%)" ayuda="Los precios de tienda ya incluyen IVA"><input type="number" step="0.1" className="entrada" value={c.impuestos.iva_pct} onChange={(e) => set('impuestos', { ...c.impuestos, iva_pct: Number(e.target.value) })} /></Campo>
-            <Campo etiqueta="Retefuente (%)"><input type="number" step="0.1" className="entrada" value={c.impuestos.retefuente_pct} onChange={(e) => set('impuestos', { ...c.impuestos, retefuente_pct: Number(e.target.value) })} /></Campo>
-            <Campo etiqueta="ReteICA (por mil)"><input type="number" step="0.1" className="entrada" value={c.impuestos.reteica_x_mil} onChange={(e) => set('impuestos', { ...c.impuestos, reteica_x_mil: Number(e.target.value) })} /></Campo>
-            <Campo etiqueta="Base mínima para retener ($)" ayuda="0 = siempre (como en el formato entregado)"><input type="number" className="entrada" value={c.impuestos.base_minima_retencion} onChange={(e) => set('impuestos', { ...c.impuestos, base_minima_retencion: Number(e.target.value) })} /></Campo>
+            <Campo etiqueta="IVA con que se discrimina cada línea (%)" ayuda="Los precios de tienda ya lo traen: se separa la base. Financiera ajusta la tarifa por línea (0, 5 o 19 %).">
+              <input type="number" step="0.1" className="entrada" value={c.impuestos.iva_defecto_pct ?? 19} onChange={(e) => set('impuestos', { ...c.impuestos, iva_defecto_pct: Number(e.target.value) })} />
+            </Campo>
           </div>
-          <Aviso tipo="info" className="mt-3">Confirme estas tarifas con contabilidad; compras puede ajustarlas por orden antes de enviarla a aprobación.</Aviso>
+          <Aviso tipo="info" className="mt-3">Si el RUT del proveedor dice «no responsable de IVA», sus líneas van sin IVA.</Aviso>
           {pie('impuestos')}
         </Tarjeta>
+
+        <TarjetaRetenciones lista={c.retenciones} alCambiar={(v) => set('retenciones', v)} alGuardar={() => guardar('retenciones')} />
 
         <Tarjeta titulo="Agente de estudio de mercado">
           <div className="grid gap-3 sm:grid-cols-2">
@@ -181,5 +183,44 @@ function Estado({ ok, children }: { ok: boolean; children: ReactNode }) {
     <div className="flex items-center gap-2 rounded-lg bg-slate-50 px-3 py-2">
       <span className={`size-2.5 shrink-0 rounded-full ${ok ? 'bg-emerald-500' : 'bg-amber-500'}`} />{children}
     </div>
+  )
+}
+
+const TIPOS_RET = { renta: 'Retefuente (renta)', iva: 'ReteIVA (sobre el IVA)', ica: 'ReteICA', otra: 'Otra' }
+
+function TarjetaRetenciones({ lista, alCambiar, alGuardar }: { lista: ConceptoRetencion[]; alCambiar: (v: ConceptoRetencion[]) => void; alGuardar: () => void }) {
+  const set = (i: number, c: Partial<ConceptoRetencion>) => alCambiar(lista.map((r, j) => (j === i ? { ...r, ...c } : r)))
+  return (
+    <Tarjeta titulo="Retenciones (lista libre)" className="lg:col-span-2">
+      <p className="mb-3 text-sm text-slate-600">Los conceptos que se pueden aplicar en compras o servicios. En cada orden financiera elige cuáles aplican, con qué tarifa y a qué líneas.
+        Los marcados «por defecto» se agregan solos a las órdenes nuevas, en las líneas de su tipo. A un proveedor autorretenedor o del régimen simple (según su RUT) no se le aplica la retefuente.</p>
+      <div className="overflow-x-auto">
+        <table className="tabla">
+          <thead><tr><th>Nombre</th><th>Tipo</th><th>Tarifa</th><th>Unidad</th><th>Base mínima $</th><th>Aplica a</th><th>Por defecto</th><th /></tr></thead>
+          <tbody>
+            {lista.map((r, i) => (
+              <tr key={i}>
+                <td><input className="entrada min-w-56" value={r.nombre} onChange={(e) => set(i, { nombre: e.target.value })} /></td>
+                <td><select className="entrada" value={r.tipo} onChange={(e) => set(i, { tipo: e.target.value as ConceptoRetencion['tipo'] })}>
+                  {Object.entries(TIPOS_RET).map(([k, t]) => <option key={k} value={k}>{t}</option>)}</select></td>
+                <td><input type="number" step="any" min={0} className="entrada w-20" value={r.tarifa} onChange={(e) => set(i, { tarifa: Number(e.target.value) })} /></td>
+                <td><select className="entrada w-24" value={r.unidad} onChange={(e) => set(i, { unidad: e.target.value as ConceptoRetencion['unidad'] })}><option value="pct">%</option><option value="x_mil">‰ x mil</option></select></td>
+                <td><input type="number" min={0} className="entrada w-28" value={r.base_minima} onChange={(e) => set(i, { base_minima: Number(e.target.value) })} /></td>
+                <td><select className="entrada w-28" value={r.aplica_a} onChange={(e) => set(i, { aplica_a: e.target.value as ConceptoRetencion['aplica_a'] })}>
+                  <option value="bienes">Bienes</option><option value="servicios">Servicios</option><option value="todos">Todo</option></select></td>
+                <td className="text-center"><input type="checkbox" className="size-4 accent-[#8dc63f]" checked={r.por_defecto} aria-label="Por defecto" onChange={(e) => set(i, { por_defecto: e.target.checked })} /></td>
+                <td><button className="rounded-lg p-1.5 text-slate-400 hover:bg-red-50 hover:text-red-600" aria-label={`Quitar ${r.nombre}`} onClick={() => alCambiar(lista.filter((_, j) => j !== i))}><Trash2 className="size-4" /></button></td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+        <Boton tamano="sm" variante="secundario" icono={<Plus className="size-3.5" />}
+          onClick={() => alCambiar([...lista, { id: '', nombre: 'Nueva retención', tipo: 'renta', tarifa: 0, unidad: 'pct', base_minima: 0, aplica_a: 'todos', por_defecto: false }])}>Agregar concepto</Boton>
+        <Boton tamano="sm" icono={<Save className="size-3.5" />} onClick={alGuardar}>Guardar</Boton>
+      </div>
+      <Aviso tipo="alerta" className="mt-3">Confirme las tarifas y bases mínimas con contabilidad (cambian con la UVT de cada año).</Aviso>
+    </Tarjeta>
   )
 }

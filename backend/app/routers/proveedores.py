@@ -11,7 +11,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
-from .. import servicios
+from .. import retenciones, rut, servicios
 from ..ajustes import DIR_ARCHIVOS
 from ..bd import obtener_sesion
 from ..modelos import ESTADOS_OC, AnotacionProveedor, Evento, OrdenCompra, Proveedor, Usuario
@@ -114,6 +114,7 @@ def ficha(pid: int, u: Usuario = Depends(requiere("financiera")), db: Session = 
         "documentos": {t: ({"nombre": docs[t].get("nombre", ""), "cargado_en": docs[t].get("cargado_en")} if t in docs else None)
                        for t in DOCUMENTOS},
         "responsabilidades": p.responsabilidades or [],
+        "rut": _rut_vista(p),
         "resumen": _resumen(pedidos, anotaciones),
         "pedidos": pedidos,
         "anotaciones": [_anotacion(a, u) for a in anotaciones],
@@ -143,6 +144,10 @@ def subir_documento(pid: int, tipo: str, archivo: UploadFile = File(...), u: Usu
     db.commit()
     if anterior:
         _borrar_archivo(anterior)
+    if tipo == "rut":
+        _leer_rut(db, p, u)
+        db.commit()
+        return {"ok": True, "rut": _rut_vista(p)}
     return {"ok": True}
 
 
@@ -155,6 +160,8 @@ def quitar_documento(pid: int, tipo: str, u: Usuario = Depends(requiere("financi
     actual = docs.pop(tipo, None)
     if actual:
         p.documentos = docs
+        if tipo == "rut":
+            p.rut_datos = None  # lo leido era de ese PDF
         servicios.registrar(db, "proveedor", p.id, u, "documento_quitado", DOCUMENTOS[tipo])
         db.commit()
         _borrar_archivo(actual["archivo"])
@@ -226,3 +233,113 @@ def borrar_anotacion(pid: int, aid: int, u: Usuario = Depends(requiere("financie
     db.delete(a)
     db.commit()
     return {"ok": True}
+
+
+# --- Informacion del RUT -----------------------------------------------------
+def _rut_vista(p: Proveedor) -> dict | None:
+    if not p.rut_datos:
+        return None
+    return {**p.rut_datos, "diferencias": rut.comparar(p.rut_datos, p),
+            "codigos": rut.CODIGOS, "fiscal": retenciones.perfil_fiscal(p)}
+
+
+def _leer_rut(db: Session, p: Proveedor, u: Usuario) -> None:
+    doc = (p.documentos or {}).get("rut")
+    if not doc:
+        raise HTTPException(404, "Primero cargue el RUT en PDF")
+    try:
+        datos = rut.leer((DIR_ARCHIVOS / doc["archivo"]).read_bytes(), doc.get("nombre") or "rut.pdf")
+    except Exception as exc:
+        datos = {"error": f"No se pudo leer el RUT: {str(exc)[:300]}", "extraido_en": datetime.now(timezone.utc).isoformat()}
+    p.rut_datos = datos
+    servicios.registrar(db, "proveedor", p.id, u, "rut_leido",
+                        datos.get("error") or f"{len(datos.get('responsabilidades', []))} responsabilidad(es)"
+                        + (" · autorretenedor" if datos.get("autorretenedor") else ""))
+
+
+@router.post("/{pid}/rut/leer")
+def leer_rut(pid: int, u: Usuario = Depends(requiere("financiera")), db: Session = Depends(obtener_sesion)):
+    p = _proveedor(db, pid)
+    _leer_rut(db, p, u)
+    db.commit()
+    return _rut_vista(p)
+
+
+class RespRut(BaseModel):
+    codigo: str = Field(min_length=1, max_length=3)
+    descripcion: str = ""
+
+
+class DatosRut(BaseModel):
+    nit: str = ""
+    dv: str = ""
+    tipo_contribuyente: str = ""
+    razon_social: str = ""
+    nombre_comercial: str = ""
+    sigla: str = ""
+    pais: str = ""
+    departamento: str = ""
+    ciudad: str = ""
+    direccion: str = ""
+    email: str = ""
+    telefono: str = ""
+    actividad_principal: str = ""
+    actividades_secundarias: list[str] = []
+    responsabilidades: list[RespRut] = []
+    fecha_documento: str = ""
+    numero_formulario: str = ""
+
+
+@router.put("/{pid}/rut")
+def corregir_rut(pid: int, datos: DatosRut, u: Usuario = Depends(requiere("financiera")),
+                 db: Session = Depends(obtener_sesion)):
+    """Financiera revisa y corrige lo leido. Queda marcado como revisado."""
+    p = _proveedor(db, pid)
+    if "rut" not in (p.documentos or {}):
+        raise HTTPException(409, "Primero cargue el RUT en PDF")
+    anterior = dict(p.rut_datos or {})
+    nuevo = rut.completar({**anterior, **datos.model_dump(exclude_unset=True), "error": None})
+    nuevo.update({"revisado": True, "revisado_por": u.nombre, "revisado_en": datetime.now(timezone.utc).isoformat()})
+    nuevo.pop("error", None)
+    p.rut_datos = nuevo
+    servicios.registrar(db, "proveedor", p.id, u, "rut_revisado",
+                        "Responsabilidades: " + ", ".join(r["codigo"] for r in nuevo["responsabilidades"]))
+    db.commit()
+    return _rut_vista(p)
+
+
+class AplicarRut(BaseModel):
+    campos: list[str] = ["nit", "nombre", "direccion", "ciudad", "telefono", "email"]
+
+
+@router.post("/{pid}/rut/aplicar")
+def aplicar_rut(pid: int, datos: AplicarRut, u: Usuario = Depends(requiere("financiera")),
+                db: Session = Depends(obtener_sesion)):
+    """Pasa a la ficha del proveedor los datos del RUT que financiera elija."""
+    p = _proveedor(db, pid)
+    r = p.rut_datos or {}
+    if not r or r.get("error"):
+        raise HTTPException(409, "No hay datos del RUT para aplicar")
+    cambios = []
+    def poner(campo: str, valor: str, limite: int) -> None:
+        valor = (valor or "").strip()[:limite]
+        if valor and getattr(p, campo) != valor:
+            cambios.append(f"{campo}: {getattr(p, campo) or '—'} → {valor}")
+            setattr(p, campo, valor)
+    if "nit" in datos.campos and r.get("nit"):
+        poner("identificacion", r["nit"], 40)
+        poner("dv", r.get("dv", ""), 4)
+        p.tipo_identificacion = "NIT"
+    if "nombre" in datos.campos:
+        poner("nombre", r.get("razon_social", ""), 200)
+    if "direccion" in datos.campos:
+        poner("direccion", r.get("direccion", ""), 200)
+    if "ciudad" in datos.campos:
+        poner("ciudad", (r.get("ciudad") or "").title(), 80)
+    if "telefono" in datos.campos:
+        poner("telefono", r.get("telefono", ""), 80)
+    if "email" in datos.campos:
+        poner("email", (r.get("email") or "").lower(), 160)
+    servicios.registrar(db, "proveedor", p.id, u, "rut_aplicado", "; ".join(cambios)[:1000] or "Sin cambios")
+    db.commit()
+    return {"cambios": cambios, "proveedor": proveedor_dict(p)}

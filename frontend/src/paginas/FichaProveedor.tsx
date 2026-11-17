@@ -7,6 +7,7 @@ import { Link, useParams } from 'react-router-dom'
 import { toast } from 'sonner'
 import { api, urlDescarga } from '../api'
 import { useSesion } from '../auth'
+import { InfoRut } from '../componentes/InfoRut'
 import { Aviso, Boton, Campo, Cargando, Cifra, EncabezadoPagina, Etiqueta, Insignia, Tarjeta, Vacio } from '../componentes/ui'
 import type { AnotacionProveedor, FichaProveedor as Ficha, ResultadoPedido } from '../tipos'
 import { fecha, numero, pesos } from '../util'
@@ -65,6 +66,7 @@ export function FichaProveedor() {
 
       <div className="grid grid-cols-1 gap-5 xl:grid-cols-3">
         <div className="min-w-0 space-y-5 xl:col-span-2">
+          <InfoRut proveedor={p} rut={f.rut} tieneRut={!!f.documentos.rut} alCambiar={refrescar} />
           <Pedidos f={f} />
           <Anotaciones f={f} proveedorId={p.id} alCambiar={refrescar} />
         </div>
@@ -208,8 +210,10 @@ function Documento({ proveedorId, tipo, nombre, doc, alCambiar }: {
     try {
       const fd = new FormData()
       fd.append('archivo', archivo)
-      await api(`/proveedores/${proveedorId}/documentos/${tipo}`, { formulario: fd })
-      toast.success(`${nombre} cargado`)
+      const r = await api<{ rut?: { error?: string; autorretenedor?: boolean } | null }>(`/proveedores/${proveedorId}/documentos/${tipo}`, { formulario: fd })
+      if (tipo === 'rut' && r.rut && !r.rut.error) toast.success(`RUT cargado y leído${r.rut.autorretenedor ? ': es autorretenedor' : ''}. Revise los datos en «Información del RUT».`)
+      else if (tipo === 'rut' && r.rut?.error) toast.warning(`RUT cargado, pero no se pudo leer: ${r.rut.error}`)
+      else toast.success(`${nombre} cargado`)
       alCambiar()
     } catch (e) { toast.error((e as Error).message) } finally { setCargando(false) }
   }
@@ -234,7 +238,7 @@ function Documento({ proveedorId, tipo, nombre, doc, alCambiar }: {
       )}
       <div className="mt-2 flex items-center gap-3 text-xs">
         <label className={`inline-flex cursor-pointer items-center gap-1 text-marca-700 hover:underline ${cargando ? 'pointer-events-none opacity-50' : ''}`}>
-          <Upload className="size-3.5" /> {cargando ? 'Cargando…' : doc ? 'Reemplazar' : 'Cargar PDF'}
+          <Upload className="size-3.5" /> {cargando ? (tipo === 'rut' ? 'Cargando y leyendo…' : 'Cargando…') : doc ? 'Reemplazar' : 'Cargar PDF'}
           <input type="file" accept="application/pdf,.pdf" className="hidden" onChange={(e) => { const a = e.target.files?.[0]; e.target.value = ''; if (a) subir(a) }} />
         </label>
         {doc && <button onClick={quitar} className="text-slate-500 hover:text-red-500">Quitar</button>}
@@ -256,7 +260,7 @@ function Responsabilidades({ proveedorId, lista, alCambiar }: { proveedorId: num
   }
   const agregar = () => { if (nueva.trim()) guardar([...lista, nueva.trim()]) }
   return (
-    <Tarjeta titulo="Responsabilidades del proveedor" icono={<ClipboardList className="size-4" />}>
+    <Tarjeta titulo="Compromisos de entrega" icono={<ClipboardList className="size-4" />}>
       {lista.length > 0 ? (
         <ul className="mb-3 space-y-1.5 text-sm">
           {lista.map((r, i) => (
@@ -266,7 +270,7 @@ function Responsabilidades({ proveedorId, lista, alCambiar }: { proveedorId: num
             </li>
           ))}
         </ul>
-      ) : <p className="mb-3 text-sm text-slate-500">Sin registrar. Se muestran al recibir cada pedido para compararlas.</p>}
+      ) : <p className="mb-3 text-sm text-slate-500">Sin registrar. Se muestran al recibir cada pedido para compararlos. Las responsabilidades fiscales salen del RUT.</p>}
       <Campo etiqueta="Agregar responsabilidad">
         <div className="flex gap-2">
           <input className="entrada" placeholder="P. ej. «Entregar en la sede con factura electrónica»" value={nueva}

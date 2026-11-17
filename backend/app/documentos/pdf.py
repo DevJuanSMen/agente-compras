@@ -21,6 +21,7 @@ from reportlab.platypus import (
 )
 
 from ..ajustes import LOGO
+from ..calculos import partes_linea
 from ..modelos import ESTADOS_OC, Factura, OrdenCompra, Requerimiento
 
 TZ = timezone(timedelta(hours=-5), "COT")  # Colombia no tiene horario de verano
@@ -37,6 +38,7 @@ E_DER = ParagraphStyle("d", parent=E_NORMAL, alignment=TA_RIGHT)
 E_TIT = ParagraphStyle("t", parent=E_NORMAL, fontName="Helvetica-Bold", fontSize=17, leading=20, alignment=TA_RIGHT)
 E_H2 = ParagraphStyle("h2", parent=E_NORMAL, fontName="Helvetica-Bold", fontSize=11, leading=14, spaceBefore=6, spaceAfter=3)
 E_NEG = ParagraphStyle("b", parent=E_NORMAL, fontName="Helvetica-Bold")
+E_TOT = ParagraphStyle("tot", parent=E_NORMAL, fontName="Helvetica-Bold", alignment=TA_RIGHT, fontSize=8, leading=9.5)
 E_CAB = ParagraphStyle("cab", parent=E_NORMAL, fontName="Helvetica-Bold", alignment=TA_CENTER, fontSize=8)
 
 
@@ -130,9 +132,18 @@ def _documento_compra(oc: OrdenCompra, empresa: dict, *, titulo: str, numero: st
 
     filas = [[Paragraph(x, E_CAB) for x in ("Ítem", "Descripción", "Cantidad", "Vr. Unitario",
                                               "Valor desc.", "Impto. Cargo", "Impto. Rete.", "Vr. Total")]]
+    nuevo = oc.retenciones is not None
     for n, l in enumerate(oc.lineas, start=1):
-        filas.append([str(n), Paragraph(_esc(l.descripcion), E_NORMAL), num(l.cantidad), num(l.vr_unitario),
-                      num(l.descuento), f"{l.iva_pct:g} %", f"{l.rete_pct:g} %".replace(".", ","), num(l.total)])
+        if nuevo:
+            # IVA discriminado: valor unitario y descuento sin IVA; el total de la linea lo incluye.
+            p = partes_linea(l)
+            desc = _esc(l.descripcion) + (" <font size='6.5' color='#555555'>(servicio)</font>" if l.tipo == "servicio" else "")
+            filas.append([str(n), Paragraph(desc, E_NORMAL), num(l.cantidad), num(p["vr_unitario_base"]),
+                          num(p["descuento_sin_iva"]), f"{l.iva_pct:g} %".replace(".", ","),
+                          f"{l.rete_pct:g} %".replace(".", ","), num(l.total)])
+        else:
+            filas.append([str(n), Paragraph(_esc(l.descripcion), E_NORMAL), num(l.cantidad), num(l.vr_unitario),
+                          num(l.descuento), f"{l.iva_pct:g} %", f"{l.rete_pct:g} %".replace(".", ","), num(l.total)])
     cw = [12 * mm, None, 17 * mm, 21 * mm, 15 * mm, 15 * mm, 15 * mm, 22 * mm]
     cw[1] = ancho - sum(c for c in cw if c)
     t = Table(filas, colWidths=cw, repeatRows=1)
@@ -146,11 +157,20 @@ def _documento_compra(oc: OrdenCompra, empresa: dict, *, titulo: str, numero: st
 
     totales = [["Total Bruto", num(oc.total_bruto)], ["Descuentos", num(oc.descuentos)],
                ["Subtotal", num(oc.subtotal)]]
-    if oc.iva_total:
+    if nuevo:
         totales.append(["IVA", num(oc.iva_total)])
-    totales += [[f"Retefuente {oc.retefuente_pct:g}%".replace(".", ","), num(oc.retefuente)],
-                [f"ReteICA {oc.reteica_x_mil:g}", num(oc.reteica)], ["Total a Pagar COP", num(oc.total_pagar)]]
-    t_tot = Table(totales, colWidths=[38 * mm, 28 * mm])
+        for r in oc.retenciones or []:
+            if not r.get("lineas"):
+                continue
+            tarifa = f"{float(r.get('tarifa') or 0):g}".replace(".", ",") + (" x mil" if r.get("unidad") == "x_mil" else " %")
+            totales.append([Paragraph(f"{_esc(r.get('nombre', 'Retención'))} {tarifa}", E_TOT), num(r.get("valor") or 0)])
+        totales.append(["Total a Pagar COP", num(oc.total_pagar)])
+    else:
+        if oc.iva_total:
+            totales.append(["IVA", num(oc.iva_total)])
+        totales += [[f"Retefuente {oc.retefuente_pct:g}%".replace(".", ","), num(oc.retefuente)],
+                    [f"ReteICA {oc.reteica_x_mil:g}", num(oc.reteica)], ["Total a Pagar COP", num(oc.total_pagar)]]
+    t_tot = Table(totales, colWidths=[44 * mm, 26 * mm])
     t_tot.setStyle(TableStyle([
         ("FONTNAME", (0, 0), (0, -1), "Helvetica-Bold"), ("FONTSIZE", (0, 0), (-1, -1), 8.5),
         ("ALIGN", (0, 0), (-1, -1), "RIGHT"), ("BACKGROUND", (0, -1), (-1, -1), GRIS),
@@ -158,7 +178,7 @@ def _documento_compra(oc: OrdenCompra, empresa: dict, *, titulo: str, numero: st
     ]))
     obs = [Paragraph("<b>Observaciones:</b>", E_NORMAL),
            Paragraph(_esc(oc.observaciones or "").replace("\n", "<br/>") or "&nbsp;", E_NORMAL)]
-    pie = Table([[obs, t_tot]], colWidths=[ancho - 70 * mm, 70 * mm])
+    pie = Table([[obs, t_tot]], colWidths=[ancho - 72 * mm, 72 * mm])
     pie.setStyle(TableStyle([("VALIGN", (0, 0), (0, 0), "MIDDLE"), ("VALIGN", (1, 0), (1, 0), "TOP")]))
     historia += [KeepTogether([pie])] + notas_finales
 

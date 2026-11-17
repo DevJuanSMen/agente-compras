@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
-  BadgeCheck, Ban, CheckCircle2, CreditCard, ExternalLink, FileText, PackageCheck, Pencil, RefreshCw, XCircle,
+  BadgeCheck, Ban, CheckCircle2, CreditCard, ExternalLink, FileText, PackageCheck, Pencil, RefreshCw, Repeat, XCircle,
 } from 'lucide-react'
 import { useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
@@ -8,8 +8,10 @@ import { toast } from 'sonner'
 import { api, ErrorApi, urlDescarga } from '../api'
 import { useSesion } from '../auth'
 import logo from '../assets/logo.png'
+import { BadgesFiscales, ModalEditarOrden } from '../componentes/EditorOrden'
+import { ModalRecompra } from '../componentes/Recompra'
 import { Aviso, Boton, Campo, Cargando, EncabezadoPagina, Insignia, Modal, Tarjeta } from '../componentes/ui'
-import type { InformeVerificacion, Orden, Proveedor } from '../tipos'
+import type { InformeVerificacion, Orden, ProductoHistorico } from '../tipos'
 import { fecha, hace, pesos, TEXTO_ACCION } from '../util'
 import { ModalMotivo } from './DetalleRequerimiento'
 
@@ -22,6 +24,7 @@ export function DetalleOrden() {
   const [modal, setModal] = useState<'' | 'rechazar' | 'anular' | 'pagar' | 'recibir' | 'editar'>('')
   const [informes, setInformes] = useState<InformeVerificacion[] | null>(null)
   const [ocupado, setOcupado] = useState('')
+  const [recompra, setRecompra] = useState<ProductoHistorico[] | null>(null)
   const { data: o, isLoading } = useQuery({ queryKey: ['orden', id], queryFn: () => api<Orden>(`/ordenes/${id}`) })
   const { data: emp } = useQuery({
     queryKey: ['empresa'], staleTime: 600_000,
@@ -59,6 +62,13 @@ export function DetalleOrden() {
     }
   }
 
+  const abrirRecompra = async () => {
+    setOcupado('recompra')
+    try { setRecompra(await api<ProductoHistorico[]>(`/ordenes/${o.id}/recompra`)) }
+    catch (e) { toast.error((e as Error).message) }
+    finally { setOcupado('') }
+  }
+  const nuevo = o.retenciones !== null
   const verif = o.verificacion?.informes ?? []
   const listaInformes = informes ?? (verif.length ? verif : null)
 
@@ -77,6 +87,7 @@ export function DetalleOrden() {
             onClick={() => confirm(`¿Aprobar el pago de ${pesos(o.total_pagar)} a ${o.proveedor_nombre}?`) && hacer('/aprobar', undefined, 'Pago aprobado: factura generada')}>Aprobar pago</Boton>}
           {a.has('pagar') && <Boton icono={<CreditCard className="size-4" />} onClick={() => setModal('pagar')}>Registrar pago</Boton>}
           {a.has('recibir') && <Boton variante="secundario" icono={<PackageCheck className="size-4" />} onClick={() => setModal('recibir')}>Registrar recepción</Boton>}
+          {tiene('financiera') && <Boton variante="secundario" icono={<Repeat className="size-4" />} cargando={ocupado === 'recompra'} onClick={abrirRecompra}>Recomprar</Boton>}
         </>}
       />
 
@@ -92,7 +103,7 @@ export function DetalleOrden() {
       )}
 
       <div className="grid gap-5 xl:grid-cols-3">
-        <div className="space-y-5 xl:col-span-2">
+        <div className="min-w-0 space-y-5 xl:col-span-2">
           {/* Vista en el formato de orden de compra de UPARSISTEM */}
           <Tarjeta sinPadding>
             <div className="overflow-x-auto p-5">
@@ -123,10 +134,10 @@ export function DetalleOrden() {
                     {o.lineas.map((l, n) => (
                       <tr key={l.id} className="odd:bg-slate-50 even:bg-slate-50">
                         <td className="border border-slate-200 px-2 py-1 text-center">{n + 1}</td>
-                        <td className="border border-slate-200 px-2 py-1">{l.descripcion}</td>
+                        <td className="border border-slate-200 px-2 py-1">{l.descripcion}{nuevo && l.tipo === 'servicio' && <span className="ml-1 text-[10px] text-slate-500">(servicio)</span>}</td>
                         <td className="border border-slate-200 px-2 py-1 text-right">{n2(l.cantidad)}</td>
-                        <td className="border border-slate-200 px-2 py-1 text-right">{n2(l.vr_unitario)}</td>
-                        <td className="border border-slate-200 px-2 py-1 text-right">{n2(l.descuento)}</td>
+                        <td className="border border-slate-200 px-2 py-1 text-right" title={nuevo && l.iva_incluido ? `Precio con IVA: ${n2(l.vr_unitario)}` : undefined}>{n2(nuevo ? l.vr_unitario_base : l.vr_unitario)}</td>
+                        <td className="border border-slate-200 px-2 py-1 text-right">{n2(nuevo ? l.descuento_base : l.descuento)}</td>
                         <td className="border border-slate-200 px-2 py-1 text-right">{l.iva_pct} %</td>
                         <td className="border border-slate-200 px-2 py-1 text-right">{String(l.rete_pct).replace('.', ',')} %</td>
                         <td className="border border-slate-200 px-2 py-1 text-right">{n2(l.total)}</td>
@@ -138,9 +149,12 @@ export function DetalleOrden() {
                   <div className="self-center"><b>Observaciones:</b><p>{o.observaciones}</p></div>
                   <table className="min-w-60">
                     <tbody>
-                      {([['Total Bruto', o.total_bruto], ['Descuentos', o.descuentos], ['Subtotal', o.subtotal],
-                        ...(o.iva_total ? [['IVA', o.iva_total]] : []),
-                        [`Retefuente ${String(o.retefuente_pct).replace('.', ',')}%`, o.retefuente], [`ReteICA ${o.reteica_x_mil}`, o.reteica]] as [string, number][]).map(([k, v]) => (
+                      {((nuevo
+                        ? [['Total Bruto', o.total_bruto], ['Descuentos', o.descuentos], ['Subtotal', o.subtotal], ['IVA', o.iva_total],
+                          ...(o.retenciones ?? []).filter((r) => r.lineas.length).map((r) => [`${r.nombre} ${String(r.tarifa).replace('.', ',')}${r.unidad === 'x_mil' ? ' x mil' : '%'}`, r.valor])]
+                        : [['Total Bruto', o.total_bruto], ['Descuentos', o.descuentos], ['Subtotal', o.subtotal],
+                          ...(o.iva_total ? [['IVA', o.iva_total]] : []),
+                          [`Retefuente ${String(o.retefuente_pct).replace('.', ',')}%`, o.retefuente], [`ReteICA ${o.reteica_x_mil}`, o.reteica]]) as [string, number][]).map(([k, v]) => (
                         <tr key={k}><th className="px-2 py-1 text-right">{k}</th><td className="px-2 py-1 text-right">{n2(v)}</td></tr>
                       ))}
                       <tr className="bg-slate-200 font-bold"><th className="px-2 py-1.5 text-right">Total a Pagar COP</th><td className="px-2 py-1.5 text-right">{n2(o.total_pagar)}</td></tr>
@@ -186,7 +200,7 @@ export function DetalleOrden() {
           )}
         </div>
 
-        <div className="space-y-5">
+        <div className="min-w-0 space-y-5">
           <Tarjeta titulo="Proveedor">
             <p className="font-medium">{o.proveedor_id && tiene('financiera')
               ? <Link className="text-marca-700 hover:underline" to={`/proveedores/${o.proveedor_id}`}>{o.proveedor_nombre}</Link>
@@ -194,7 +208,25 @@ export function DetalleOrden() {
             <p className="text-sm text-slate-600">NIT {o.proveedor_nit || '—'}</p>
             {o.proveedor_contacto && <p className="mt-1 text-xs text-slate-500">{o.proveedor_contacto}</p>}
             <p className="mt-2 text-xs text-slate-500">Canal: {o.canal === 'tienda_en_linea' ? 'Tienda en línea' : 'Proveedor directo (cotización formal)'} · Pago {o.forma_pago}</p>
+            <div className="mt-2 border-t border-slate-100 pt-2"><BadgesFiscales fiscal={o.proveedor_fiscal} /></div>
           </Tarjeta>
+          {nuevo && (
+            <Tarjeta titulo="IVA y retenciones">
+              <dl className="space-y-1 text-sm">
+                <div className="flex justify-between"><dt className="text-slate-500">Base (sin IVA)</dt><dd>{pesos(o.subtotal, 2)}</dd></div>
+                <div className="flex justify-between"><dt className="text-slate-500">IVA discriminado</dt><dd>{pesos(o.iva_total, 2)}</dd></div>
+                {(o.retenciones ?? []).map((r, i) => (
+                  <div key={i} className={r.lineas.length ? '' : 'text-slate-400'}>
+                    <div className="flex justify-between gap-2"><dt>{r.nombre} <span className="text-xs text-slate-500">{String(r.tarifa).replace('.', ',')}{r.unidad === 'x_mil' ? ' ‰' : ' %'}{r.lineas.length && r.lineas.length < o.lineas.length ? ` · líneas ${r.lineas.map((p) => p + 1).join(', ')}` : ''}</span></dt><dd className="whitespace-nowrap">−{pesos(r.valor, 2)}</dd></div>
+                    {r.nota && <p className="text-xs text-violet-700">{r.nota}</p>}
+                  </div>
+                ))}
+                {!(o.retenciones ?? []).length && <p className="text-xs text-slate-500">Sin retenciones.</p>}
+                <div className="flex justify-between border-t border-slate-100 pt-1 font-semibold"><dt>Total a pagar</dt><dd>{pesos(o.total_pagar, 2)}</dd></div>
+              </dl>
+              {a.has('editar') && <Boton tamano="sm" variante="secundario" className="mt-3 w-full" icono={<Pencil className="size-3.5" />} onClick={() => setModal('editar')}>Ajustar IVA y retenciones</Boton>}
+            </Tarjeta>
+          )}
           {o.facturas.length > 0 && (
             <Tarjeta titulo="Factura">
               {o.facturas.map((f) => (
@@ -228,7 +260,9 @@ export function DetalleOrden() {
         alConfirmar={(m) => hacer('/anular', { motivo: m }, 'Orden anulada')} />
       <ModalPago abierto={modal === 'pagar'} alCerrar={() => setModal('')} orden={o} alHecho={refrescar} />
       <ModalRecepcion abierto={modal === 'recibir'} alCerrar={() => setModal('')} hacer={hacer} responsabilidades={o.proveedor_responsabilidades} />
-      <ModalEditar abierto={modal === 'editar'} alCerrar={() => setModal('')} orden={o} alHecho={refrescar} />
+      <ModalEditarOrden abierto={modal === 'editar'} alCerrar={() => setModal('')} orden={o} alHecho={refrescar} />
+      <ModalRecompra abierto={!!recompra} alCerrar={() => setRecompra(null)} productos={recompra ?? []}
+        origen={recompra?.[0] ? { destino: recompra[0].destino, area: recompra[0].area } : undefined} />
     </>
   )
 }
@@ -285,7 +319,7 @@ function ModalRecepcion({ abierto, alCerrar, hacer, responsabilidades }: { abier
       <p className="mb-3 text-sm text-slate-600">Compare el elemento recibido con la factura y con el requerimiento.</p>
       {responsabilidades.length > 0 && (
         <div className="mb-3 rounded-lg border border-slate-200 p-3 text-sm">
-          <b className="text-xs">Responsabilidades de este proveedor</b>
+          <b className="text-xs">Compromisos de entrega de este proveedor</b>
           <ul className="mt-1 list-disc space-y-0.5 pl-4 text-xs text-slate-600">{responsabilidades.map((r) => <li key={r}>{r}</li>)}</ul>
         </div>
       )}
@@ -306,75 +340,6 @@ function ModalRecepcion({ abierto, alCerrar, hacer, responsabilidades }: { abier
         </div>
       )}
       <Campo etiqueta={cumple ? 'Notas (opcional)' : decision === 'aceptar' ? 'Qué no cumple y por qué se acepta *' : 'Qué no cumple *'}><textarea className="entrada" rows={3} value={notas} onChange={(e) => setNotas(e.target.value)} /></Campo>
-    </Modal>
-  )
-}
-
-function ModalEditar({ abierto, alCerrar, orden, alHecho }: { abierto: boolean; alCerrar: () => void; orden: Orden; alHecho: () => void }) {
-  const [f, setF] = useState({
-    proveedor_id: orden.proveedor_id as number | null, proveedor_nombre: orden.proveedor_nombre, proveedor_nit: orden.proveedor_nit,
-    forma_pago: orden.forma_pago, observaciones: orden.observaciones, retefuente_pct: orden.retefuente_pct, reteica_x_mil: orden.reteica_x_mil,
-  })
-  const [lineas, setLineas] = useState(orden.lineas.map((l) => ({ id: l.id, descuento: l.descuento, iva_pct: l.iva_pct, rete_pct: l.rete_pct })))
-  const [q, setQ] = useState('')
-  const [cargando, setCargando] = useState(false)
-  const { data: provs } = useQuery({
-    queryKey: ['proveedores', 'buscar', q], enabled: q.length >= 2,
-    queryFn: () => api<Proveedor[]>(`/proveedores?q=${encodeURIComponent(q)}&limite=10`),
-  })
-  const guardar = async () => {
-    setCargando(true)
-    try {
-      await api(`/ordenes/${orden.id}`, { metodo: 'PUT', cuerpo: { ...f, lineas } })
-      toast.success('Orden actualizada')
-      alHecho(); alCerrar()
-    } catch (e) { toast.error((e as Error).message) } finally { setCargando(false) }
-  }
-  return (
-    <Modal abierto={abierto} alCerrar={alCerrar} titulo="Ajustar orden" ancho="max-w-3xl" pie={<>
-      <Boton variante="secundario" onClick={alCerrar}>Cancelar</Boton>
-      <Boton cargando={cargando} onClick={guardar}>Guardar y recalcular</Boton>
-    </>}>
-      <div className="space-y-4">
-        <div>
-          <span className="etiqueta">Proveedor del listado</span>
-          <input className="entrada" placeholder="Buscar para reemplazar (nombre o NIT)…" value={q} onChange={(e) => setQ(e.target.value)} />
-          {q.length >= 2 && provs && (
-            <ul className="mt-1 max-h-40 overflow-y-auto rounded-lg border border-slate-200">
-              {provs.map((p) => <li key={p.id}><button className="w-full px-3 py-1.5 text-left text-sm hover:bg-slate-50"
-                onClick={() => { setF({ ...f, proveedor_id: p.id, proveedor_nombre: p.nombre, proveedor_nit: p.nit }); setQ('') }}>{p.nombre} · {p.nit}</button></li>)}
-            </ul>
-          )}
-        </div>
-        <div className="grid gap-3 sm:grid-cols-2">
-          <Campo etiqueta="Nombre / razón social"><input className="entrada" value={f.proveedor_nombre} onChange={(e) => setF({ ...f, proveedor_nombre: e.target.value, proveedor_id: null })} /></Campo>
-          <Campo etiqueta="NIT"><input className="entrada" value={f.proveedor_nit} onChange={(e) => setF({ ...f, proveedor_nit: e.target.value, proveedor_id: null })} /></Campo>
-          <Campo etiqueta="Forma de pago"><select className="entrada" value={f.forma_pago} onChange={(e) => setF({ ...f, forma_pago: e.target.value })}><option value="contado">Contado</option><option value="credito">Crédito</option></select></Campo>
-          <div className="grid grid-cols-2 gap-3">
-            <Campo etiqueta="Retefuente %"><input type="number" step="0.1" className="entrada" value={f.retefuente_pct} onChange={(e) => {
-              const v = Number(e.target.value); setF({ ...f, retefuente_pct: v }); setLineas(lineas.map((l) => ({ ...l, rete_pct: v })))
-            }} /></Campo>
-            <Campo etiqueta="ReteICA (por mil)"><input type="number" step="0.1" className="entrada" value={f.reteica_x_mil} onChange={(e) => setF({ ...f, reteica_x_mil: Number(e.target.value) })} /></Campo>
-          </div>
-          <Campo etiqueta="Observaciones" className="sm:col-span-2"><textarea className="entrada" rows={2} value={f.observaciones} onChange={(e) => setF({ ...f, observaciones: e.target.value })} /></Campo>
-        </div>
-        <div className="overflow-x-auto">
-          <table className="tabla">
-            <thead><tr><th>Línea</th><th className="text-right">Vr. unitario</th><th>Descuento $</th><th>IVA %</th><th>Rete %</th></tr></thead>
-            <tbody>{orden.lineas.map((l, i) => (
-              <tr key={l.id}>
-                <td className="max-w-64 truncate">{i + 1}. {l.descripcion}</td>
-                <td className="text-right">{pesos(l.vr_unitario)}</td>
-                {(['descuento', 'iva_pct', 'rete_pct'] as const).map((k) => (
-                  <td key={k}><input type="number" step="any" min={0} className="entrada w-24" value={lineas[i][k]}
-                    onChange={(e) => setLineas(lineas.map((x, j) => (j === i ? { ...x, [k]: Number(e.target.value) } : x)))} /></td>
-                ))}
-              </tr>))}
-            </tbody>
-          </table>
-          <p className="mt-2 text-xs text-slate-500">El valor unitario no se edita: proviene del precio verificado en la tienda o de la cotización formal.</p>
-        </div>
-      </div>
     </Modal>
   )
 }

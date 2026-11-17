@@ -14,7 +14,7 @@ from agente_compras import config as config_ia
 from agente_compras.mercado import fuentes as catalogo_fuentes
 from agente_compras.mercado import navegador
 
-from .. import VERSION, servicios
+from .. import VERSION, retenciones, servicios
 from ..ajustes import CONFIG_INICIAL, DIR_ARCHIVOS, SMTP_HOST
 from ..bd import obtener_sesion
 from ..modelos import (
@@ -37,6 +37,8 @@ def catalogos(_: Usuario = Depends(usuario_actual), db: Session = Depends(obtene
         "fuentes": catalogo_fuentes.describir(), "rubros": catalogo_fuentes.RUBROS,
         "estados_req": ESTADOS_REQ, "estados_oc": ESTADOS_OC, "roles": ROLES,
         "flujo": servicios.config(db, "flujo"), "academico": servicios.config(db, "academico"),
+        "retenciones": retenciones.catalogo(db), "tipos_retencion": retenciones.TIPOS,
+        "iva_defecto_pct": servicios.config(db, "impuestos").get("iva_defecto_pct", 19),
     }
 
 
@@ -81,7 +83,8 @@ def proveedor_dict(p: Proveedor) -> dict:
             "rubros": p.rubros or [], "recurrente": p.recurrente, "activo": p.activo, "notas": p.notas,
             "preferido": bool(p.preferido), "convenio": p.convenio or "", "tienda": p.tienda or "",
             "whatsapp": p.whatsapp or "", "tiene_rut": "rut" in (p.documentos or {}),
-            "tiene_certificado": "certificado_bancario" in (p.documentos or {})}
+            "tiene_certificado": "certificado_bancario" in (p.documentos or {}),
+            "fiscal": retenciones.perfil_fiscal(p)}
 
 
 @router.get("/proveedores")
@@ -167,7 +170,7 @@ def leer_todas(u: Usuario = Depends(usuario_actual), db: Session = Depends(obten
 # --- Configuracion ----------------------------------------------------------
 @router.get("/configuracion")
 def ver_config(_: Usuario = Depends(requiere("admin")), db: Session = Depends(obtener_sesion)):
-    return servicios.config_completa(db)
+    return {**servicios.config_completa(db), "retenciones": retenciones.catalogo(db)}
 
 
 @router.put("/configuracion/{clave}")
@@ -177,6 +180,14 @@ def guardar_config(clave: str, valor: dict | list, u: Usuario = Depends(requiere
         raise HTTPException(404, "Sección desconocida")
     if type(valor) is not type(CONFIG_INICIAL[clave]):
         raise HTTPException(400, "Formato inválido para esta sección")
+    if clave == "retenciones":
+        valor = [retenciones.normalizar_concepto(c) for c in valor if isinstance(c, dict)]
+        vistos: set[str] = set()
+        for c in valor:
+            base, n = c["id"], 2
+            while c["id"] in vistos:
+                c["id"], n = f"{base}_{n}", n + 1
+            vistos.add(c["id"])
     servicios.guardar_config(db, clave, valor)
     servicios.registrar(db, "configuracion", 0, u, f"config_{clave}", str(valor)[:1000])
     db.commit()

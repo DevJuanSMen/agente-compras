@@ -8,7 +8,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from .. import flujo, servicios
+from .. import flujo, retenciones, servicios
 from ..bd import obtener_sesion
 from ..calculos import recalcular
 from ..documentos import pdf
@@ -51,7 +51,21 @@ class LineaEdicion(BaseModel):
     id: int
     descuento: float = Field(ge=0, default=0)
     iva_pct: float = Field(ge=0, le=100, default=0)
-    rete_pct: float = Field(ge=0, le=100, default=0)
+    rete_pct: float = Field(ge=0, le=100, default=0)  # solo ordenes anteriores (sin lista de retenciones)
+    iva_incluido: Optional[bool] = None
+    tipo: Optional[str] = Field(None, pattern="^(bien|servicio)$")
+
+
+class RetencionEdicion(BaseModel):
+    id: str = ""
+    nombre: str = Field(min_length=2, max_length=120)
+    tipo: str = Field("renta", pattern="^(renta|iva|ica|otra)$")
+    tarifa: float = Field(ge=0, le=100)
+    unidad: str = Field("pct", pattern="^(pct|x_mil)$")
+    base_minima: float = Field(ge=0, default=0)
+    aplica_a: str = "todos"
+    lineas: list[int] = []  # posiciones de las lineas a las que se aplica
+    nota: str = ""
 
 
 class EdicionOrden(BaseModel):
@@ -63,6 +77,8 @@ class EdicionOrden(BaseModel):
     retefuente_pct: float = Field(ge=0, le=100, default=2.5)
     reteica_x_mil: float = Field(ge=0, le=100, default=10)
     lineas: list[LineaEdicion] = []
+    # Lista libre de retenciones. None = no se toca (u orden anterior sin lista).
+    retenciones: Optional[list[RetencionEdicion]] = None
 
 
 @router.put("/ordenes/{oid}")
@@ -93,8 +109,15 @@ def editar(oid: int, datos: EdicionOrden, u: Usuario = Depends(requiere("financi
             if e.descuento > l.cantidad * l.vr_unitario:
                 raise HTTPException(400, f"El descuento de la línea {l.posicion + 1} supera su valor")
             l.descuento, l.iva_pct, l.rete_pct = e.descuento, e.iva_pct, e.rete_pct
+            if e.iva_incluido is not None:
+                l.iva_incluido = e.iva_incluido
+            if e.tipo:
+                l.tipo = e.tipo
         elif not datos.lineas:
             l.rete_pct = datos.retefuente_pct
+    if datos.retenciones is not None:
+        # Una orden anterior pasa al calculo nuevo la primera vez que se le editan las retenciones.
+        o.retenciones = retenciones.desde_entrada([r.model_dump() for r in datos.retenciones], o)
     recalcular(o, servicios.config(db, "impuestos").get("base_minima_retencion", 0))
     servicios.registrar(db, "orden", o.id, u, "editada", f"Total ${o.total_pagar:,.0f}".replace(",", "."))
     db.commit()

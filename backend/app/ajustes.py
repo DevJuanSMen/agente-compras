@@ -93,7 +93,26 @@ CONFIG_INICIAL: dict = {
         "retefuente_pct": 2.5,
         "reteica_x_mil": 10.0,
         "base_minima_retencion": 0,
+        # IVA con que se discrimina cada linea nueva. Los precios de tienda ya lo traen
+        # (se saca la base dividiendo); financiera ajusta la tarifa por linea (0 / 5 / 19).
+        "iva_defecto_pct": 19.0,
     },
+    # Lista libre de retenciones (compras o servicios). Financiera elige en cada orden
+    # cuales aplican, cuanto y a que lineas. Tarifas por confirmar con contabilidad.
+    #   tipo: renta (retefuente) | iva (reteIVA, sobre el IVA) | ica | otra
+    #   unidad: pct (por ciento) | x_mil (por mil)
+    #   aplica_a: bienes | servicios | todos  (lineas a las que se aplica por defecto)
+    #   por_defecto: se agrega sola a cada orden nueva
+    "retenciones": [
+        {"id": "rf_compras", "nombre": "Retención en la fuente - compras", "tipo": "renta", "tarifa": 2.5,
+         "unidad": "pct", "base_minima": 0, "aplica_a": "bienes", "por_defecto": True},
+        {"id": "rf_servicios", "nombre": "Retención en la fuente - servicios", "tipo": "renta", "tarifa": 4.0,
+         "unidad": "pct", "base_minima": 0, "aplica_a": "servicios", "por_defecto": True},
+        {"id": "reteica", "nombre": "ReteICA", "tipo": "ica", "tarifa": 10.0, "unidad": "x_mil",
+         "base_minima": 0, "aplica_a": "todos", "por_defecto": True},
+        {"id": "reteiva", "nombre": "ReteIVA", "tipo": "iva", "tarifa": 15.0, "unidad": "pct",
+         "base_minima": 0, "aplica_a": "todos", "por_defecto": False},
+    ],
     "consecutivos": {
         "requerimiento_prefijo": "REQ-2026-",
         "requerimiento_siguiente": 1,

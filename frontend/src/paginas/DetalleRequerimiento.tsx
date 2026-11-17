@@ -1,16 +1,18 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
-  Ban, CheckCircle2, Copy, Download, FileSpreadsheet, FileText, GraduationCap, Mail, Pencil, RefreshCw, Route, Send,
+  Ban, CheckCircle2, Copy, Download, FileSpreadsheet, FileText, GraduationCap, Mail, Pencil, RefreshCw, Repeat, Route, Search, Send,
   ShoppingCart, Sparkles, Undo2, Upload, XCircle,
 } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { toast } from 'sonner'
 import { api, ErrorApi, urlDescarga } from '../api'
+import { useSesion } from '../auth'
+import { ModalRecompra } from '../componentes/Recompra'
 import { CotizacionesWhatsApp } from '../componentes/CotizacionesWhatsApp'
 import { LineaEstudioTarjeta, ProgresoEstudio } from '../componentes/Estudio'
 import {
-  Aviso, Boton, Campo, Cargando, EncabezadoPagina, Insignia, Modal, Pestanas, Tarjeta, Vacio,
+  Aviso, Boton, Campo, Cargando, EncabezadoPagina, Etiqueta, Insignia, Modal, Pestanas, Tarjeta, Vacio,
 } from '../componentes/ui'
 import type { Proveedor, Requerimiento, VistaEstudio } from '../tipos'
 import { fecha, pesos, TEXTO_ACCION } from '../util'
@@ -21,7 +23,8 @@ export function DetalleRequerimiento() {
   const { id } = useParams()
   const qc = useQueryClient()
   const [pestana, setPestana] = useState<Pestana>('estudio')
-  const [modal, setModal] = useState<'' | 'verificar' | 'cancelar' | 'reestudiar' | 'cotizacion' | 'ordenes' | 'solicitud'>('')
+  const [modal, setModal] = useState<'' | 'verificar' | 'cancelar' | 'reestudiar' | 'cotizacion' | 'ordenes' | 'solicitud' | 'pendientes'>('')
+  const { tiene } = useSesion()
 
   const { data: req, isLoading } = useQuery({
     queryKey: ['requerimiento', id], queryFn: () => api<Requerimiento>(`/requerimientos/${id}`),
@@ -54,6 +57,7 @@ export function DetalleRequerimiento() {
   if (isLoading || !req) return <Cargando />
   const a = new Set(req.acciones)
   const puedeElegir = a.has('seleccionar')
+  const pendientes = req.items.filter((i) => i.pendiente && !i.excluido)
 
   const accion = async (ruta: string, cuerpo?: unknown, mensaje?: string) => {
     try {
@@ -70,7 +74,7 @@ export function DetalleRequerimiento() {
   return (
     <>
       <EncabezadoPagina
-        antetitulo={req.origen === 'clase' ? 'Requerimiento de clase' : 'Requerimiento'}
+        antetitulo={req.origen === 'clase' ? 'Requerimiento de clase' : req.origen === 'recompra' ? 'Recompra' : 'Requerimiento'}
         titulo={<span className="flex flex-wrap items-center gap-3">{req.consecutivo} <Insignia estado={req.estado} texto={req.estado_texto} /></span>}
         subtitulo={`${req.destino} · ${req.nombre_cargo} · ${req.area || 'sin área'} · solicitado ${fecha(req.fecha_solicitud)}${req.fecha_requerida ? ` · requerido para ${fecha(req.fecha_requerida)}` : ''}`}
         acciones={<>
@@ -94,6 +98,18 @@ export function DetalleRequerimiento() {
           <span className="flex-1">Lo armó el agente desde la guía de la clase y lo confirmó el profesor por chat. {req.justificacion}</span>
         </Aviso>
       )}
+      {pendientes.length > 0 && req.estado !== 'estudio_listo' && (
+        <Aviso tipo="alerta" className="mb-4 flex flex-wrap items-center gap-2">
+          <span className="flex-1"><b>{pendientes.length} ítem(s) quedaron pendientes</b> (no se encontró opción para comprarlos): {pendientes.map((i) => i.descripcion).join(', ')}.</span>
+          {tiene('financiera') && <Boton tamano="sm" variante="secundario" icono={<Search className="size-3.5" />} onClick={() => setModal('pendientes')}>Cotizarlos en un requerimiento nuevo</Boton>}
+        </Aviso>
+      )}
+      {req.origen === 'recompra' && req.estado === 'estudio_listo' && !req.estudios.length && (
+        <Aviso tipo="info" className="mb-4 flex items-start gap-2">
+          <Repeat className="mt-0.5 size-4 shrink-0" />
+          <span>Recompra con el mismo proveedor y referencia de la última compra (vea la pestaña Elementos). Al generar la orden, el agente vuelve a confirmar el precio en la tienda. Si quiere buscar un precio más bajo, use <b>Re-cotizar</b>.</span>
+        </Aviso>
+      )}
       {req.estado === 'en_estudio' && (
         <Aviso tipo="info" className="mb-4">El agente está cotizando. Cuando termine, elegirá lo mejor de cada ítem y generará las órdenes de compra para financiera.</Aviso>
       )}
@@ -105,6 +121,7 @@ export function DetalleRequerimiento() {
               <b className="text-marca-800">{resumenSeleccion.elegidos < resumenSeleccion.activos ? 'El agente necesita ayuda:' : 'Listo para generar órdenes:'}</b>{' '}
               {resumenSeleccion.elegidos} de {resumenSeleccion.activos} ítems con opción
               {resumenSeleccion.total > 0 && <> · total estimado <b>{pesos(resumenSeleccion.total)}</b></>}
+              {resumenSeleccion.elegidos > 0 && resumenSeleccion.elegidos < resumenSeleccion.activos && <span className="block text-xs text-slate-500">Puede generar las órdenes así: los ítems sin opción quedan pendientes.</span>}
             </div>
             <div className="flex flex-wrap gap-2">
               <Boton variante="secundario" tamano="sm" icono={<Sparkles className="size-3.5" />}
@@ -112,7 +129,7 @@ export function DetalleRequerimiento() {
               <Boton variante="secundario" tamano="sm" icono={<RefreshCw className="size-3.5" />} onClick={() => setModal('reestudiar')}>Re-cotizar</Boton>
               <Boton variante="secundario" tamano="sm" icono={<Upload className="size-3.5" />} onClick={() => setModal('cotizacion')}>Cotización de proveedor</Boton>
               <Boton variante="secundario" tamano="sm" icono={<Mail className="size-3.5" />} onClick={() => setModal('solicitud')}>Pedir cotización</Boton>
-              <Boton tamano="sm" icono={<ShoppingCart className="size-3.5" />} disabled={resumenSeleccion.elegidos < resumenSeleccion.activos || !resumenSeleccion.activos}
+              <Boton tamano="sm" icono={<ShoppingCart className="size-3.5" />} disabled={!resumenSeleccion.elegidos}
                 onClick={() => setModal('ordenes')}>Generar órdenes de compra</Boton>
             </div>
           </div>
@@ -130,8 +147,9 @@ export function DetalleRequerimiento() {
       <div className="mt-4 space-y-4">
         {pestana === 'estudio' && (
           !req.estudios.length ? (
-            <Tarjeta><Vacio titulo="Aún no hay estudio de mercado">
-              {req.estado === 'borrador' ? 'Envíe el requerimiento para que el agente comience a cotizar.' : 'El estudio comenzará cuando la solicitud sea aprobada.'}
+            <Tarjeta><Vacio titulo={req.origen === 'recompra' ? 'Recompra sin estudio de mercado' : 'Aún no hay estudio de mercado'}>
+              {req.origen === 'recompra' ? 'Las opciones vienen de la última compra (pestaña Elementos). Use Re-cotizar si quiere que el agente busque otra vez.'
+                : req.estado === 'borrador' ? 'Envíe el requerimiento para que el agente comience a cotizar.' : 'El estudio comenzará cuando la solicitud sea aprobada.'}
             </Vacio></Tarjeta>
           ) : !vista ? <Cargando /> : (
             <>
@@ -200,6 +218,8 @@ export function DetalleRequerimiento() {
       <ModalCotizacion abierto={modal === 'cotizacion'} alCerrar={() => setModal('')} req={req} alHecho={refrescar} />
       <ModalSolicitud abierto={modal === 'solicitud'} alCerrar={() => setModal('')} req={req} />
       <ModalOrdenes abierto={modal === 'ordenes'} alCerrar={() => setModal('')} req={req} alHecho={refrescar} />
+      <ModalRecompra abierto={modal === 'pendientes'} alCerrar={() => setModal('')} pendientes={pendientes}
+        origen={{ destino: req.destino, area: req.area, consecutivo: req.consecutivo }} />
     </>
   )
 }
@@ -232,7 +252,7 @@ function Elementos({ req }: { req: Requerimiento }) {
     <Tarjeta sinPadding>
       <div className="overflow-x-auto">
         <table className="tabla">
-          <thead><tr><th>#</th><th>Cant.</th><th>Programa / proceso / laboratorio</th><th>Descripción</th><th>Observaciones</th><th>Imagen</th></tr></thead>
+          <thead><tr><th>#</th><th>Cant.</th><th>Programa / proceso / laboratorio</th><th>Descripción</th><th>Opción elegida</th><th>Observaciones</th><th>Imagen</th></tr></thead>
           <tbody>
             {req.items.map((i) => (
               <tr key={i.id} className={i.excluido ? 'text-slate-400 line-through' : ''}>
@@ -242,7 +262,12 @@ function Elementos({ req }: { req: Requerimiento }) {
                 <td><div className="font-medium">{i.descripcion}</div>
                   {i.especificaciones && <div className="text-xs text-slate-500">{i.especificaciones}</div>}
                   {i.marca_preferida && <div className="text-xs text-slate-500">Marca: {i.marca_preferida}{i.acepta_equivalentes ? ' o equivalente' : ' (sin equivalentes)'}</div>}
+                  {i.pendiente && !i.excluido && <div className="mt-1"><Etiqueta color="ambar">Pendiente: sin opción comprable</Etiqueta></div>}
                 </td>
+                <td className="min-w-40 text-xs">{i.seleccion ? <>
+                  <div className="font-medium text-slate-800">{i.seleccion.tienda}</div>
+                  <div className="text-slate-500">{pesos(i.seleccion.precio)}{i.seleccion.paquetes_necesarios ? ` × ${i.seleccion.paquetes_necesarios}` : ''}{i.seleccion.costo_total ? ` = ${pesos(i.seleccion.costo_total)}` : ''}</div>
+                </> : <span className="text-slate-400">—</span>}</td>
                 <td className="text-slate-600">{i.observaciones || '—'}</td>
                 <td>{i.imagen ? <a href={urlDescarga(`/archivos/${i.imagen}`)} target="_blank" rel="noreferrer">
                   <img src={urlDescarga(`/archivos/${i.imagen}`)} alt="" className="h-12 w-12 rounded border object-cover" /></a> : '—'}</td>
@@ -469,6 +494,7 @@ function ModalOrdenes({ abierto, alCerrar, req, alHecho }: { abierto: boolean; a
   const [obs, setObs] = useState('')
   const [cargando, setCargando] = useState(false)
   const [cambios, setCambios] = useState<Cambio[] | null>(null)
+  const sinOpcion = req.items.filter((i) => !i.excluido && !i.seleccion)
   const nombreItem = (id: number) => req.items.find((i) => i.id === id)?.descripcion ?? `ítem ${id}`
   const grupos = useMemo(() => {
     const g = new Map<string, number>()
@@ -479,8 +505,8 @@ function ModalOrdenes({ abierto, alCerrar, req, alHecho }: { abierto: boolean; a
   const generar = async (confirmar: boolean) => {
     setCargando(true)
     try {
-      const r = await api<{ ordenes: number[] }>(`/requerimientos/${req.id}/ordenes`, { cuerpo: { forma_pago: forma, observaciones: obs, confirmar_cambios: confirmar } })
-      toast.success(`${r.ordenes.length} orden(es) de compra generada(s) y enviada(s) a aprobación`)
+      const r = await api<{ ordenes: number[]; pendientes: number[] }>(`/requerimientos/${req.id}/ordenes`, { cuerpo: { forma_pago: forma, observaciones: obs, confirmar_cambios: confirmar, dejar_pendientes: true } })
+      toast.success(`${r.ordenes.length} orden(es) de compra generada(s) y enviada(s) a aprobación${r.pendientes?.length ? ` · ${r.pendientes.length} ítem(s) pendiente(s)` : ''}`)
       setCambios(null)
       alHecho()
       alCerrar()
@@ -527,6 +553,12 @@ function ModalOrdenes({ abierto, alCerrar, req, alHecho }: { abierto: boolean; a
           <ul className="rounded-lg bg-slate-50 p-3 text-sm">
             {grupos.map(([t, total]) => <li key={t} className="flex justify-between"><span>{t}</span><b>{pesos(total)}</b></li>)}
           </ul>
+          {sinOpcion.length > 0 && (
+            <Aviso tipo="alerta">
+              <b>{sinOpcion.length} ítem(s) sin opción quedarán pendientes</b> y no van en estas órdenes. Después puede cotizarlos en un requerimiento nuevo.
+              <ul className="mt-1 list-disc pl-5 text-xs">{sinOpcion.map((i) => <li key={i.id}>{i.orden + 1}. {i.descripcion} ({i.cantidad} {i.unidad})</li>)}</ul>
+            </Aviso>
+          )}
           <div className="grid gap-3 sm:grid-cols-2">
             <Campo etiqueta="Forma de pago">
               <select className="entrada" value={forma} onChange={(e) => setForma(e.target.value)}>

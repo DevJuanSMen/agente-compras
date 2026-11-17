@@ -340,6 +340,7 @@ class GenerarOrdenes(BaseModel):
     forma_pago: str = "contado"
     observaciones: str = ""
     confirmar_cambios: bool = False
+    dejar_pendientes: bool = False  # generar sin los items que no tienen opcion
 
 
 @router.post("/{rid}/ordenes")
@@ -349,7 +350,7 @@ def generar_ordenes(rid: int, datos: GenerarOrdenes, u: Usuario = Depends(requie
     if datos.forma_pago not in ("contado", "credito"):
         raise HTTPException(400, "Forma de pago inválida")
     r = flujo.generar_ordenes(db, req, u, forma_pago=datos.forma_pago, observaciones=datos.observaciones,
-                              confirmar_cambios=datos.confirmar_cambios)
+                              confirmar_cambios=datos.confirmar_cambios, dejar_pendientes=datos.dejar_pendientes)
     db.commit()
     return r
 
