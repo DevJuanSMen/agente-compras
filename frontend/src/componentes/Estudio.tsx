@@ -1,7 +1,7 @@
 import { useQueryClient } from '@tanstack/react-query'
 import {
   AlertTriangle, BadgeCheck, CheckCircle2, ChevronDown, ChevronRight, CircleSlash, ExternalLink, Info, Loader2,
-  Brain, Handshake, Star, Trash2, TrendingDown, XCircle,
+  Brain, Handshake, ListFilter, Star, Trash2, TrendingDown, XCircle,
 } from 'lucide-react'
 import { useState } from 'react'
 import { toast } from 'sonner'
@@ -39,7 +39,7 @@ export function ProgresoEstudio({ vista }: { vista: VistaEstudio }) {
             {verBitacora ? <ChevronDown className="size-3.5" /> : <ChevronRight className="size-3.5" />} Ver qué está haciendo
           </button>
           {verBitacora && (
-            <ol className="mt-2 max-h-64 overflow-y-auto rounded-lg bg-black/40 p-3 font-mono text-[11px] leading-relaxed text-slate-700">
+            <ol className="bitacora mt-2 max-h-64 overflow-y-auto rounded-lg bg-black/40 p-3 font-mono text-[11px] leading-relaxed text-slate-700">
               {e.bitacora.map((b, i) => (
                 <li key={i}><span className="text-slate-500">{new Date(b.t).toLocaleTimeString('es-CO')}</span> {b.m}</li>
               ))}
@@ -56,10 +56,13 @@ export function LineaEstudioTarjeta({ linea, n, rid, puedeElegir, puedeCotizar }
 }) {
   const qc = useQueryClient()
   const [filtro, setFiltro] = useState<Filtro>('validas')
+  // Las demas opciones van plegadas: casi siempre se toma la recomendada.
+  const [verOpciones, setVerOpciones] = useState(false)
   const [eligiendo, setEligiendo] = useState<string | null>(null)
   const it = linea.item
   const seleccion = it.seleccion?.id
   const rec = linea.ofertas.find((o) => o.id === linea.recomendada_id)
+  const elegidaOtra = seleccion && seleccion !== rec?.id ? linea.ofertas.find((o) => o.id === seleccion) : undefined
   const est = linea.estadisticas
 
   const visibles = linea.ofertas.filter((o) => {
@@ -118,14 +121,14 @@ export function LineaEstudioTarjeta({ linea, n, rid, puedeElegir, puedeCotizar }
           {it.memoria && (
             <p className="mt-1.5 inline-flex items-center gap-1.5 rounded-lg bg-violet-50 px-2 py-1 text-xs text-violet-800">
               <Brain className="size-3.5" /> Se ha comprado en <b>{it.memoria.proveedor_nombre}</b>
-              ({it.memoria.veces === 1 ? '1 compra' : `${it.memoria.veces} compras`}{it.memoria.fecha ? `, la última ${fecha(it.memoria.fecha)}` : ''})
+              ({it.memoria.veces === 1 ? '1 compra' : `${it.memoria.veces} compras`}{it.memoria.fecha ? `, la última ${fecha(it.memoria.fecha)}` : ''}{it.memoria.de_otra_empresa ? ', por la otra razón social' : ''})
             </p>
           )}
         </div>
         <div className="flex flex-wrap items-center gap-2">
           {it.excluido ? <Etiqueta color="rojo">Excluido de la compra</Etiqueta>
             : seleccion ? <Etiqueta color="verde"><CheckCircle2 className="size-3" /> Opción elegida</Etiqueta>
-              : puedeElegir ? <Etiqueta color="ambar">Pendiente de elegir</Etiqueta> : null}
+              : puedeElegir ? <span className="inline-flex items-center gap-1 rounded-md bg-amber-100 px-2 py-0.5 text-[11px] font-semibold text-amber-800 ring-1 ring-inset ring-amber-300">Pendiente de elegir</span> : null}
           {puedeElegir && (
             <Boton variante="fantasma" tamano="sm" onClick={() => excluir(!it.excluido)}>
               {it.excluido ? 'Volver a incluir' : 'Excluir de la compra'}
@@ -165,6 +168,23 @@ export function LineaEstudioTarjeta({ linea, n, rid, puedeElegir, puedeCotizar }
             </div>
           )}
 
+          {elegidaOtra && (
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-emerald-200 bg-emerald-50 p-3">
+              <div className="min-w-0">
+                <div className="mb-0.5 flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-emerald-800">
+                  <CheckCircle2 className="size-3.5" /> Opción elegida (distinta a la recomendada)
+                </div>
+                <p className="font-medium text-slate-900">{elegidaOtra.tienda} — {elegidaOtra.titulo}</p>
+                <p className="text-sm text-slate-700">
+                  <b>{pesos(elegidaOtra.precio_unitario)} por {unidad(it.unidad, 1)}</b> · <b>{pesos(elegidaOtra.costo_total)}</b> para el pedido
+                </p>
+              </div>
+              {puedeElegir && !it.excluido && (
+                <Boton tamano="sm" variante="exito" icono={<CheckCircle2 className="size-3.5" />} onClick={() => elegir(null)} title="Quitar selección">Elegida</Boton>
+              )}
+            </div>
+          )}
+
           <div className="grid gap-3 text-sm md:grid-cols-4">
             <Dato titulo="Opciones válidas" valor={`${est.ofertas_validas ?? 0} en ${est.tiendas ?? 0} tiendas`} />
             <Dato titulo={`Precio por ${unidad(it.unidad, 1)}`} valor={est.precio_unitario_min ? `${pesos(est.precio_unitario_min)} – ${pesos(est.precio_unitario_max)}` : '—'} />
@@ -181,14 +201,29 @@ export function LineaEstudioTarjeta({ linea, n, rid, puedeElegir, puedeCotizar }
           {linea.alertas.length > 0 && (
             <ul className="space-y-1">
               {linea.alertas.map((a, i) => (
-                <li key={i} className="flex gap-2 rounded-md bg-amber-50 px-2.5 py-1.5 text-xs text-amber-900">
-                  <AlertTriangle className="mt-px size-3.5 shrink-0" />{a}
+                <li key={i} className="aviso-fuerte">
+                  <AlertTriangle className="mt-0.5 size-4 shrink-0" />{a}
                 </li>
               ))}
             </ul>
           )}
 
-          <div>
+          <div className="rounded-xl border border-slate-200">
+            <button onClick={() => setVerOpciones(!verOpciones)} aria-expanded={verOpciones}
+              className="flex w-full flex-wrap items-center justify-between gap-2 rounded-xl px-3 py-2.5 text-left text-sm font-medium text-slate-900 hover:bg-slate-50">
+              <span className="flex items-center gap-2">
+                {verOpciones ? <ChevronDown className="size-4 text-marca-500" /> : <ChevronRight className="size-4 text-marca-500" />}
+                <ListFilter className="size-4 text-slate-600" />
+                {verOpciones ? 'Ocultar las demás opciones' : `Ver todas las opciones (${linea.ofertas.length})`}
+              </span>
+              <span className="flex flex-wrap gap-1.5 text-xs font-normal text-slate-600">
+                <span className="rounded-md bg-marca-100 px-1.5 py-0.5 text-marca-800">{conteo('validas')} cumplen</span>
+                <span className="rounded-md bg-slate-100 px-1.5 py-0.5">{conteo('relacionadas')} relacionados</span>
+                <span className="rounded-md bg-slate-100 px-1.5 py-0.5">{conteo('descartadas')} descartados</span>
+              </span>
+            </button>
+            {verOpciones && (
+            <div className="border-t border-slate-100 p-3">
             <div className="mb-2 flex flex-wrap gap-1">
               {(['validas', 'relacionadas', 'descartadas', 'todas'] as Filtro[]).map((f) => (
                 <button key={f} onClick={() => setFiltro(f)}
@@ -218,6 +253,8 @@ export function LineaEstudioTarjeta({ linea, n, rid, puedeElegir, puedeCotizar }
                 </tbody>
               </table>
             </div>
+            </div>
+            )}
           </div>
 
           {linea.cotizaciones.length > 0 && puedeCotizar && (
@@ -271,7 +308,7 @@ function SelloVerificacion({ o }: { o: Oferta }) {
       <BadgeCheck className="size-3.5" /> Precio confirmado en la tienda {hace(v.momento)} ({v.metodo})
     </span>
   )
-  if (v) return <span className="mt-1 inline-flex items-center gap-1 text-xs text-amber-700"><AlertTriangle className="size-3.5" /> {v.detalle}</span>
+  if (v) return <span className="mt-1 inline-flex items-center gap-1 rounded-md bg-amber-100 px-1.5 py-0.5 text-xs font-semibold text-amber-800 ring-1 ring-inset ring-amber-200"><AlertTriangle className="size-3.5" /> {v.detalle}</span>
   return <span className="mt-1 inline-flex items-center gap-1 text-xs text-slate-500"><Info className="size-3.5" /> {TEXTO_METODO[o.metodo]} · sin verificación individual</span>
 }
 
@@ -291,12 +328,12 @@ function FilaOferta({ o, linea, elegida, accion }: { o: Oferta; linea: LineaEstu
           {o.id === linea.mejor_calificada_id && <Etiqueta color="violeta">Mejor calificada</Etiqueta>}
           {o.relevancia === 'equivalente' && <Etiqueta>Equivalente</Etiqueta>}
           {o.metodo === 'manual' && <Etiqueta color="verde">Cotización formal</Etiqueta>}
-          {o.disponible === false && <Etiqueta color="rojo">Agotado</Etiqueta>}
+          {o.disponible === false && <span className="inline-flex items-center gap-1 rounded-md bg-red-100 px-1.5 py-0.5 text-[11px] font-bold uppercase tracking-wide text-red-800 ring-1 ring-inset ring-red-200">Agotado</span>}
         </div>
         {o.url ? <a href={o.url} target="_blank" rel="noreferrer" className="text-slate-800 hover:text-marca-700 hover:underline">{o.titulo}</a> : o.titulo}
         {o.marca && <span className="ml-1 text-xs text-slate-400">· {o.marca}</span>}
         {o.motivo && <div className="text-[11px] text-slate-500">{o.motivo}</div>}
-        {o.notas.map((nota, i) => <div key={i} className="text-[11px] text-amber-700">{nota}</div>)}
+        {o.notas.map((nota, i) => <div key={i} className="text-[11px] font-medium text-amber-700">{nota}</div>)}
       </td>
       <td className="whitespace-nowrap text-right">
         {pesos(o.precio)}
@@ -309,9 +346,9 @@ function FilaOferta({ o, linea, elegida, accion }: { o: Oferta; linea: LineaEstu
       <td className="whitespace-nowrap text-xs">{o.calificacion ? <>★ {o.calificacion.toFixed(1)} <span className="text-slate-400">({o.resenas ?? 0})</span></> : '—'}</td>
       <td className="text-xs">
         {o.metodo === 'manual' ? <span className="text-marca-700">Formal</span>
-          : v?.ok ? <span className="inline-flex items-center gap-1 text-marca-700" title={`${v.metodo}: ${v.detalle}`}><BadgeCheck className="size-3.5" />Confirmado</span>
-            : v ? <span className="inline-flex items-center gap-1 text-amber-700" title={v.detalle}><XCircle className="size-3.5" />No confirmado</span>
-              : o.metodo === 'buscador' ? <span className="inline-flex items-center gap-1 text-red-600" title="El precio sale del extracto del buscador"><CircleSlash className="size-3.5" />No verificable</span>
+          : v?.ok ? <span className="inline-flex items-center gap-1 rounded-md bg-marca-100 px-1.5 py-0.5 font-semibold text-marca-800" title={`${v.metodo}: ${v.detalle}`}><BadgeCheck className="size-3.5" />Confirmado</span>
+            : v ? <span className="inline-flex items-center gap-1 rounded-md bg-amber-100 px-1.5 py-0.5 font-semibold text-amber-800 ring-1 ring-inset ring-amber-200" title={v.detalle}><XCircle className="size-3.5" />No confirmado</span>
+              : o.metodo === 'buscador' ? <span className="inline-flex items-center gap-1 rounded-md bg-red-100 px-1.5 py-0.5 font-semibold text-red-800" title="El precio sale del extracto del buscador"><CircleSlash className="size-3.5" />No verificable</span>
                 : <span className="text-slate-400" title={TEXTO_METODO[o.metodo]}>Catálogo</span>}
       </td>
       {accion !== null && <td className="whitespace-nowrap">{accion}</td>}

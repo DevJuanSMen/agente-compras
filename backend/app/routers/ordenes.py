@@ -8,7 +8,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from .. import flujo, retenciones, servicios
+from .. import empresas, flujo, retenciones, servicios
 from ..bd import obtener_sesion
 from ..calculos import recalcular
 from ..documentos import pdf
@@ -32,8 +32,9 @@ def _oc(db: Session, u: Usuario, oid: int) -> OrdenCompra:
 
 
 @router.get("/ordenes")
-def listar(estado: str = "", u: Usuario = Depends(usuario_actual), db: Session = Depends(obtener_sesion)):
-    q = select(OrdenCompra).order_by(OrdenCompra.creada_en.desc())
+def listar(estado: str = "", u: Usuario = Depends(usuario_actual), db: Session = Depends(obtener_sesion),
+           eid: str = Depends(empresas.activa)):
+    q = select(OrdenCompra).where(OrdenCompra.empresa == eid).order_by(OrdenCompra.creada_en.desc())
     if estado:
         q = q.where(OrdenCompra.estado.in_(estado.split(",")))
     ordenes = db.scalars(q.limit(500)).all()
@@ -194,13 +195,16 @@ def recepcion(oid: int, datos: Recepcion, u: Usuario = Depends(requiere("financi
 def orden_pdf(oid: int, token: str = Query(...), db: Session = Depends(obtener_sesion)):
     u = _usuario_descarga(token, db)
     o = _oc(db, u, oid)
-    return _archivo(pdf.pdf_orden(o, servicios.config(db, "empresa")), f"{o.numero}.pdf", "application/pdf")
+    return _archivo(pdf.pdf_orden(o, empresas.datos(db, o.empresa)), f"{o.numero}.pdf", "application/pdf")
 
 
 # --- Facturas ---------------------------------------------------------------
 @router.get("/facturas")
-def facturas(u: Usuario = Depends(requiere(*ROLES_OC)), db: Session = Depends(obtener_sesion)):
-    return [factura_dict(f) for f in db.scalars(select(Factura).order_by(Factura.creada_en.desc()).limit(500))]
+def facturas(u: Usuario = Depends(requiere(*ROLES_OC)), db: Session = Depends(obtener_sesion),
+             eid: str = Depends(empresas.activa)):
+    q = (select(Factura).join(OrdenCompra, Factura.orden_id == OrdenCompra.id).where(OrdenCompra.empresa == eid)
+         .order_by(Factura.creada_en.desc()).limit(500))
+    return [factura_dict(f) for f in db.scalars(q)]
 
 
 @router.post("/facturas/{fid}")
@@ -225,4 +229,4 @@ def factura_pdf(fid: int, token: str = Query(...), db: Session = Depends(obtener
     if not f:
         raise HTTPException(404, "Factura no encontrada")
     _oc(db, u, f.orden_id)
-    return _archivo(pdf.pdf_factura(f, servicios.config(db, "empresa")), f"{f.numero}.pdf", "application/pdf")
+    return _archivo(pdf.pdf_factura(f, empresas.datos(db, f.orden.empresa)), f"{f.numero}.pdf", "application/pdf")

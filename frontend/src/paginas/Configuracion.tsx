@@ -13,6 +13,8 @@ type Config = {
   impuestos: { iva_pct: number; retefuente_pct: number; reteica_x_mil: number; base_minima_retencion: number; iva_defecto_pct: number }
   retenciones: ConceptoRetencion[]
   consecutivos: Record<string, string | number>
+  empresas: { uparsistemas: Record<string, string> }
+  consecutivos_uparsistemas: Record<string, string | number>
   estudio: { fuentes_por_defecto: string[]; auto_fuentes: boolean; peso_precio: number; verificar_top: number; usar_navegador: boolean }
   firmas: Record<string, string>
   areas: string[]
@@ -141,7 +143,7 @@ export function Configuracion() {
           {pie('empresa')}
         </Tarjeta>
 
-        <Tarjeta titulo="Consecutivos">
+        <Tarjeta titulo="Consecutivos · UPARSISTEM SAS">
           <div className="grid gap-3 sm:grid-cols-2">
             {Object.entries(c.consecutivos).map(([k, v]) => (
               <Campo key={k} etiqueta={k.replace(/_/g, ' ')}>
@@ -150,6 +152,31 @@ export function Configuracion() {
             ))}
           </div>
           {pie('consecutivos')}
+        </Tarjeta>
+
+        <Tarjeta titulo="Segunda razón social · UPARSISTEMAS SAS">
+          <p className="mb-3 text-sm text-slate-600">
+            Comparte usuarios, clases, proveedores, dirección y teléfono con UPARSISTEM; solo cambian el nombre y el NIT
+            del encabezado. Mientras el NIT esté vacío, los documentos dicen «por definir».
+          </p>
+          <div className="grid gap-3 sm:grid-cols-2">
+            {Object.entries(c.empresas?.uparsistemas ?? { nombre: 'UPARSISTEMAS SAS', nit: '' }).map(([k, v]) => (
+              <Campo key={k} etiqueta={k.replace('_', ' ')}>
+                <input className="entrada" value={v} placeholder={k === 'nit' ? 'p. ej. 901.xxx.xxx-x' : ''}
+                  onChange={(e) => set('empresas', { ...c.empresas, uparsistemas: { ...(c.empresas?.uparsistemas ?? {}), [k]: e.target.value } })} />
+              </Campo>
+            ))}
+          </div>
+          {pie('empresas')}
+          <h3 className="mb-2 mt-5 text-sm font-semibold text-slate-800">Consecutivos de UPARSISTEMAS</h3>
+          <div className="grid gap-3 sm:grid-cols-2">
+            {Object.entries(c.consecutivos_uparsistemas ?? {}).map(([k, v]) => (
+              <Campo key={k} etiqueta={k.replace(/_/g, ' ')}>
+                <input className="entrada" value={v} onChange={(e) => set('consecutivos_uparsistemas', { ...c.consecutivos_uparsistemas, [k]: k.endsWith('siguiente') ? Number(e.target.value) : e.target.value })} />
+              </Campo>
+            ))}
+          </div>
+          {pie('consecutivos_uparsistemas')}
         </Tarjeta>
 
         <Tarjeta titulo="Firmas del cuadro comparativo">

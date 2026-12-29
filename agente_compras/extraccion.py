@@ -80,6 +80,9 @@ class CompraHistorica(BaseModel):
     nit: str = ""
     programa: str = Field("", description="Programa, clase o laboratorio para el que se compro")
     referencia: str = Field("", description="Numero de orden de compra o factura")
+    # Razon social que compro, si el archivo lo dice (encabezado de los informes de Siigo).
+    empresa: str = ""
+    codigo: str = ""
 
 
 class HistoricoExtraido(BaseModel):
@@ -272,7 +275,7 @@ def leer_historico(datos: bytes, nombre: str, *, llm: CadenaLLM | None = None,
         hojas = filas_excel(datos) if ext != ".csv" else {"csv": filas_csv(datos)}
         directas: list[CompraHistorica] = []
         for filas in hojas.values():
-            directas += _historico_por_columnas(filas)
+            directas += _historico_siigo(filas) or _historico_por_columnas(filas)
         if directas:
             progreso(f"{len(directas)} compras leídas por columnas")
             return directas
@@ -336,6 +339,81 @@ def _historico_por_columnas(filas: list[list[str]]) -> list[CompraHistorica]:
                     unidad=(val("unidad") or "UND").upper()[:30], fecha=_fecha(val("fecha")),
                     programa=val("programa"), referencia=val("referencia")))
             return salida
+    return []
+
+
+def _sin_reemplazo(t: str) -> str:
+    """Siigo exporta la Ñ como caracter de reemplazo (BOLA�OS, COMPA��A)."""
+    return re.sub("�+", "Ñ", t or "")
+
+
+def _unidad_en_nombre(desc: str) -> str:
+    """Siigo no trae unidad: "BROCOLI KG", "MORA KL" o "CILANTRO X KG" la dicen en el nombre."""
+    d = desc.upper()
+    if re.search(r"\d\s*(?:KG|KL|KILOS?|LB|LIBRAS?)\b", d):
+        return "UND"  # "HIDROSOLDA 8 KILOS" es la presentacion, se compra por unidad
+    if re.search(r"(?:^|\W)(?:X\s*)?(?:KG|KL|KILOS?)(?:\W|$)", d):
+        return "KG"
+    if re.search(r"(?:^|\W)(?:LB|LIBRAS?)(?:\W|$)", d):
+        return "LB"
+    return "UND"
+
+
+def _historico_siigo(filas: list[list[str]]) -> list[CompraHistorica]:
+    """Informe "Compras por producto por proveedor" de Siigo: encabezado con la
+    empresa, el NIT y el periodo; una fila por producto y factura del proveedor.
+    El precio se guarda con IVA (subtotal + impuesto cargo) / cantidad, que es lo
+    que se compara contra el precio de las tiendas."""
+    for n, fila in enumerate(filas[:15]):
+        cab = [_sin_tildes(c) for c in fila]
+        if "nombre producto" not in cab or "proveedor" not in cab:
+            continue
+        col = {c: j for j, c in enumerate(cab) if c}
+        previo = [f[0] for f in filas[:n] if f and f[0]]
+        empresa = " ".join(x for x in previo if re.search(r"\b(sas|s\.a\.s|ltda|sa)\b|\d{6,}", x, re.I)
+                           and not x.lower().startswith("compras"))
+        periodo = next((x for x in previo if re.match(r"^de\s", x, re.I)), "")
+        abrev = {"enero": "ene", "febrero": "feb", "marzo": "mar", "abril": "abr", "mayo": "may", "junio": "jun",
+                 "julio": "jul", "agosto": "ago", "septiembre": "sep", "octubre": "oct", "noviembre": "nov",
+                 "diciembre": "dic"}
+        meses = re.findall(r"(enero|febrero|marzo|abril|mayo|junio|julio|agosto|septiembre|octubre|noviembre|"
+                           r"diciembre)\s+\d{1,2}\s+(\d{4})", periodo.lower())
+        etiqueta = (f"Siigo {abrev[meses[0][0]]}-{abrev[meses[-1][0]]} {meses[-1][1]}" if meses else "Siigo")
+
+        def num(f: list[str], nombre: str) -> float | None:
+            j = col.get(nombre)
+            if j is None or j >= len(f) or not f[j]:
+                return None
+            try:
+                return float(f[j])  # las celdas numericas llegan como repr de float
+            except ValueError:
+                return _numero(f[j])
+
+        def txt(f: list[str], nombre: str) -> str:
+            j = col.get(nombre)
+            return _sin_reemplazo(f[j]).strip() if j is not None and j < len(f) else ""
+
+        salida = []
+        for f in filas[n + 1:]:
+            desc, prov = txt(f, "nombre producto"), txt(f, "proveedor")
+            if not desc or not prov or txt(f, "codigo producto").lower().startswith(("total", "procesado")):
+                continue
+            cantidad = num(f, "cantidad")
+            subtotal, iva = num(f, "subtotal"), num(f, "impuesto cargo") or 0
+            if subtotal is None:
+                subtotal = num(f, "valor bruto")
+            unitario = None
+            if cantidad and subtotal is not None:
+                unitario = round((subtotal + iva) / cantidad, 2)
+            elif num(f, "valor unitario") is not None:
+                unitario = num(f, "valor unitario")
+            factura = txt(f, "factura proveedor")
+            salida.append(CompraHistorica(
+                descripcion=desc, proveedor=prov, nit=txt(f, "identificacion"), precio_unitario=unitario,
+                cantidad=cantidad, unidad=_unidad_en_nombre(desc), fecha="", programa=txt(f, "grupo inventario").title(),
+                referencia=f"{factura} · {etiqueta}".strip(" ·")[:120], empresa=empresa,
+                codigo=txt(f, "codigo producto")))
+        return salida
     return []
 
 

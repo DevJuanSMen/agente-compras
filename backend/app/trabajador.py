@@ -101,7 +101,7 @@ class Trabajador(threading.Thread):
                 clase_id = curso.clase_id if curso else None
             sugerencias: dict[int, dict | None] = {}
             for i in items:
-                sug = memoria.sugerencia(db, i.descripcion, i.especificaciones, clase_id)
+                sug = memoria.sugerencia(db, i.descripcion, i.especificaciones, clase_id, req.empresa)
                 i.memoria = sug
                 sugerencias[i.id] = sug
             flujo_cfg = servicios.config(db, "flujo")

@@ -8,7 +8,10 @@ import type { FilaMemoria, Sugerencia } from '../tipos'
 import { fecha, pesos } from '../util'
 
 interface DatosMemoria { total: number; filas: FilaMemoria[]; top_proveedores: { nombre: string; compras: number }[] }
-interface Informe { archivo: string; leidas?: number; nuevas?: number; omitidas?: number; error?: string }
+interface Informe {
+  archivo: string; leidas?: number; nuevas?: number; omitidas?: number; error?: string
+  proveedores_creados?: string[]; rubros?: { proveedor: string; rubros: string[] }[]
+}
 
 const ORIGEN: Record<FilaMemoria['origen'], { texto: string; color: 'verde' | 'azul' | 'violeta' }> = {
   historico: { texto: 'Histórico', color: 'azul' },
@@ -58,14 +61,27 @@ export function Memoria() {
             acciones={<a href="/api/memoria/plantilla.xlsx"><Boton tamano="sm" variante="secundario" icono={<Download className="size-3.5" />}>Plantilla</Boton></a>}>
             <ZonaArchivo multiple aceptar=".xlsx,.xlsm,.csv,.pdf,.docx" cargando={importar.isPending} alElegir={(f) => importar.mutate(f)}
               texto={<>Suelte aquí el paquete de compras viejas — <span className="text-marca-600 underline">varios archivos a la vez</span></>}
-              ayuda="Excel o CSV con columnas de descripción y proveedor (se leen por columnas), u órdenes de compra y facturas en PDF (las lee la IA)." />
+              ayuda="Informe de Siigo «Compras por producto por proveedor», Excel o CSV con columnas de descripción y proveedor, u órdenes y facturas en PDF (las lee la IA). Se guardan en la razón social activa, salvo que el informe diga otra." />
             {informes.length > 0 && (
               <ul className="mt-3 space-y-1.5 text-sm">
                 {informes.map((i) => (
-                  <li key={i.archivo} className="flex items-center justify-between gap-2 rounded-lg bg-slate-50 px-3 py-2">
-                    <span className="truncate">{i.archivo}</span>
-                    {i.error ? <Etiqueta color="rojo">{i.error}</Etiqueta>
-                      : <span className="text-xs text-slate-500"><b className="text-marca-600">{i.nuevas}</b> nuevas · {i.omitidas} repetidas</span>}
+                  <li key={i.archivo} className="rounded-lg bg-slate-50 px-3 py-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="truncate">{i.archivo}</span>
+                      {i.error ? <Etiqueta color="rojo">{i.error}</Etiqueta>
+                        : <span className="text-xs text-slate-600"><b className="text-marca-600">{i.nuevas}</b> nuevas · {i.omitidas} repetidas</span>}
+                    </div>
+                    {!!i.proveedores_creados?.length && (
+                      <p className="mt-1 text-xs text-slate-600"><b>Proveedores nuevos (con el NIT del archivo):</b> {i.proveedores_creados.join(', ')}</p>
+                    )}
+                    {!!i.rubros?.length && (
+                      <details className="mt-1 text-xs text-slate-600">
+                        <summary className="cursor-pointer select-none font-medium">Qué vende cada proveedor ({i.rubros.length} actualizados)</summary>
+                        <ul className="mt-1 space-y-0.5">
+                          {i.rubros.map((x) => <li key={x.proveedor}>{x.proveedor}: {x.rubros.join(', ')}</li>)}
+                        </ul>
+                      </details>
+                    )}
                   </li>
                 ))}
               </ul>

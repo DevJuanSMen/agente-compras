@@ -23,6 +23,7 @@ export function Proveedores() {
   const [inactivos, setInactivos] = useState(false)
   const [preferidos, setPreferidos] = useState(false)
   const [editando, setEditando] = useState<Partial<Proveedor> | null>(null)
+  const { data: cat } = useQuery({ queryKey: ['catalogos'], queryFn: () => api<Catalogos>('/catalogos'), staleTime: 300_000 })
   const { data, isLoading } = useQuery({
     queryKey: ['proveedores', buscar, inactivos, preferidos],
     queryFn: () => api<Proveedor[]>(`/proveedores?q=${encodeURIComponent(buscar)}&solo_activos=${!inactivos}&solo_preferidos=${preferidos}&limite=1000`),
@@ -36,7 +37,7 @@ export function Proveedores() {
         <div className="flex flex-wrap items-center gap-2 border-b border-slate-100 p-3">
           <form className="relative min-w-56 flex-1" onSubmit={(e) => { e.preventDefault(); setBuscar(q) }}>
             <Search className="absolute left-2.5 top-2.5 size-4 text-slate-400" />
-            <input className="entrada pl-8" placeholder="Buscar por nombre, NIT, correo o notas…" value={q} onChange={(e) => setQ(e.target.value)} />
+            <input className="entrada pl-8" placeholder="Buscar por nombre, NIT o producto que vende (ej. cebolla, cable)…" value={q} onChange={(e) => setQ(e.target.value)} />
           </form>
           <label className="flex items-center gap-1.5 text-sm text-slate-600">
             <input type="checkbox" className="size-4 accent-marca-600" checked={preferidos} onChange={(e) => setPreferidos(e.target.checked)} /> Solo preferidos
@@ -58,8 +59,9 @@ export function Proveedores() {
                       {p.notas && <div className="text-xs font-normal text-slate-500">{p.notas}</div>}
                       {(p.preferido || !!p.rubros?.length) && <div className="mt-1 flex flex-wrap gap-1">
                         {p.preferido && <Etiqueta color="ambar">Convenio{p.convenio && `: ${p.convenio}`}</Etiqueta>}
-                        {p.rubros.map((r) => <Etiqueta key={r}>{r}</Etiqueta>)}
+                        {p.rubros.map((r) => <Etiqueta key={r} color="azul">{cat?.rubros?.[r] ?? r}</Etiqueta>)}
                       </div>}
+                      {!!p.productos_comprados && <div className="mt-1 text-xs font-normal text-slate-600">{p.productos_comprados} producto(s) comprado(s) según el histórico</div>}
                     </td>
                     <td className="w-40 whitespace-nowrap">{p.tipo_identificacion === 'NIT' ? 'NIT' : 'CC'} {p.nit}</td>
                     <td>{p.ciudad}</td>

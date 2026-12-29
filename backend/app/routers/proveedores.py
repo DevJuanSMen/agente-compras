@@ -11,7 +11,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
-from .. import retenciones, rut, servicios
+from .. import memoria, retenciones, rut, servicios
 from ..ajustes import DIR_ARCHIVOS
 from ..bd import obtener_sesion
 from ..modelos import ESTADOS_OC, AnotacionProveedor, Evento, OrdenCompra, Proveedor, Usuario
@@ -118,6 +118,8 @@ def ficha(pid: int, u: Usuario = Depends(requiere("financiera")), db: Session = 
         "resumen": _resumen(pedidos, anotaciones),
         "pedidos": pedidos,
         "anotaciones": [_anotacion(a, u) for a in anotaciones],
+        # Que le ha comprado la institucion (historico de Siigo y ordenes aprobadas).
+        "productos": memoria.productos_de_proveedor(db, p.id),
     }
 
 

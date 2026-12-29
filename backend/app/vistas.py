@@ -44,7 +44,7 @@ def req_resumen(req: Requerimiento) -> dict:
     estudio = req.estudios[-1] if req.estudios else None
     total_oc = sum(o.total_pagar for o in req.ordenes if o.estado not in ("anulada", "rechazada"))
     return {
-        "id": req.id, "consecutivo": req.consecutivo, "estado": req.estado,
+        "id": req.id, "consecutivo": req.consecutivo, "empresa": req.empresa, "estado": req.estado,
         "estado_texto": ESTADOS_REQ.get(req.estado, req.estado),
         "solicitante": req.solicitante.nombre if req.solicitante else "", "nombre_cargo": req.nombre_cargo,
         "area": req.area, "destino": req.destino, "tipo": req.tipo, "prioridad": req.prioridad,
@@ -135,7 +135,7 @@ def estudio_vista(db: Session, req: Requerimiento) -> dict:
 
 
 def oc_resumen(o: OrdenCompra) -> dict:
-    return {"id": o.id, "numero": o.numero, "estado": o.estado, "estado_texto": ESTADOS_OC.get(o.estado, o.estado),
+    return {"id": o.id, "numero": o.numero, "empresa": o.empresa, "estado": o.estado, "estado_texto": ESTADOS_OC.get(o.estado, o.estado),
             "proveedor_nombre": o.proveedor_nombre, "proveedor_nit": o.proveedor_nit, "canal": o.canal,
             "fecha": o.fecha.isoformat(), "total_pagar": o.total_pagar, "forma_pago": o.forma_pago,
             "requerimiento_id": o.requerimiento_id,

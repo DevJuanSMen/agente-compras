@@ -25,7 +25,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from .. import flujo, servicios
+from .. import empresas, flujo, servicios
 from ..bd import obtener_sesion
 from ..modelos import (
     ESTADOS_OC, RECIBIDAS, ItemRequerimiento, LineaOrden, OrdenCompra, Requerimiento, Usuario,
@@ -71,9 +71,10 @@ def fila_linea(l: LineaOrden, o: OrdenCompra, item: ItemRequerimiento | None) ->
 
 @router.get("/historico/productos")
 def productos(q: str = "", proveedor: str = "", desde: Optional[date] = None, hasta: Optional[date] = None,
-              limite: int = 1000, _: Usuario = Depends(requiere("financiera")), db: Session = Depends(obtener_sesion)):
+              limite: int = 1000, _: Usuario = Depends(requiere("financiera")), db: Session = Depends(obtener_sesion),
+              eid: str = Depends(empresas.activa)):
     consulta = (select(LineaOrden, OrdenCompra).join(OrdenCompra, LineaOrden.orden_id == OrdenCompra.id)
-                .where(OrdenCompra.estado.in_(COMPRADAS))
+                .where(OrdenCompra.estado.in_(COMPRADAS), OrdenCompra.empresa == eid)
                 .order_by(OrdenCompra.fecha.desc(), OrdenCompra.id.desc(), LineaOrden.posicion))
     if desde:
         consulta = consulta.where(OrdenCompra.fecha >= desde)
@@ -147,7 +148,8 @@ def _seleccion_recompra(l: LineaOrden, o: OrdenCompra, cantidad_antes: float, ca
 
 
 @router.post("/recompras")
-def recomprar(datos: Recompra, u: Usuario = Depends(requiere("financiera")), db: Session = Depends(obtener_sesion)):
+def recomprar(datos: Recompra, u: Usuario = Depends(requiere("financiera")), db: Session = Depends(obtener_sesion),
+              empresa: str = Depends(empresas.activa)):
     if not datos.lineas and not datos.items:
         raise HTTPException(400, "Elija al menos un producto")
     if datos.items and datos.modo == "directo" and not datos.lineas:
@@ -195,8 +197,8 @@ def recomprar(datos: Recompra, u: Usuario = Depends(requiere("financiera")), db:
 
     destino = datos.destino.strip() or (referencia.destino if referencia else "") or "Recompra"
     req = Requerimiento(
-        consecutivo=servicios.siguiente_consecutivo(db, "requerimiento"), solicitante_id=u.id,
-        nombre_cargo=f"{u.nombre}{' - ' + u.cargo if u.cargo else ''}"[:200],
+        consecutivo=servicios.siguiente_consecutivo(db, "requerimiento", empresa), empresa=empresa,
+        solicitante_id=u.id, nombre_cargo=f"{u.nombre}{' - ' + u.cargo if u.cargo else ''}"[:200],
         area=datos.area.strip() or (referencia.area if referencia else ""), destino=destino,
         tipo=referencia.tipo if referencia else "", fecha_solicitud=date.today(),
         fecha_requerida=datos.fecha_requerida, prioridad=datos.prioridad,

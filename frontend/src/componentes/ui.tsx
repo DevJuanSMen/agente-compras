@@ -144,7 +144,7 @@ export function Aviso({ tipo = 'info', children, className = '' }: {
   tipo?: 'info' | 'alerta' | 'error' | 'exito'; children: ReactNode; className?: string
 }) {
   const c = {
-    info: 'bg-sky-50 border-sky-200 text-sky-900', alerta: 'bg-amber-50 border-amber-200 text-amber-900',
+    info: 'bg-sky-50 border-sky-200 text-sky-900', alerta: 'bg-amber-100 border-amber-300 text-amber-900 font-medium shadow-[inset_3px_0_0_var(--color-amber-500)]',
     error: 'bg-red-50 border-red-200 text-red-900', exito: 'bg-emerald-50 border-emerald-200 text-emerald-900',
   }[tipo]
   return <div className={`rounded-xl border px-3.5 py-2.5 text-sm ${c} ${className}`}>{children}</div>

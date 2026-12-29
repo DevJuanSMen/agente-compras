@@ -14,7 +14,7 @@ from agente_compras import config as config_ia
 from agente_compras.mercado import fuentes as catalogo_fuentes
 from agente_compras.mercado import navegador
 
-from .. import VERSION, retenciones, servicios
+from .. import VERSION, empresas, retenciones, servicios
 from ..ajustes import CONFIG_INICIAL, DIR_ARCHIVOS, SMTP_HOST
 from ..bd import obtener_sesion
 from ..modelos import (
@@ -43,8 +43,14 @@ def catalogos(_: Usuario = Depends(usuario_actual), db: Session = Depends(obtene
 
 
 @router.get("/empresa")
-def empresa(_: Usuario = Depends(usuario_actual), db: Session = Depends(obtener_sesion)):
-    return servicios.config(db, "empresa")
+def empresa(_: Usuario = Depends(usuario_actual), db: Session = Depends(obtener_sesion),
+            eid: str = Depends(empresas.activa)):
+    return empresas.datos(db, eid)
+
+
+@router.get("/empresas")
+def lista_empresas(_: Usuario = Depends(usuario_actual), db: Session = Depends(obtener_sesion)):
+    return empresas.lista(db)
 
 
 @router.get("/salud")
@@ -95,9 +101,14 @@ def proveedores(q: str = "", ciudad: str = "", solo_activos: bool = True, limite
     if solo_activos:
         consulta = consulta.where(Proveedor.activo.is_(True))
     if q:
+        from ..modelos import MemoriaCompra
+
         like = f"%{q}%"
+        venden = select(MemoriaCompra.proveedor_id).where(MemoriaCompra.descripcion.ilike(like),
+                                                          MemoriaCompra.proveedor_id.is_not(None))
         consulta = consulta.where(or_(Proveedor.nombre.ilike(like), Proveedor.identificacion.ilike(like),
-                                      Proveedor.email.ilike(like), Proveedor.notas.ilike(like)))
+                                      Proveedor.email.ilike(like), Proveedor.notas.ilike(like),
+                                      Proveedor.id.in_(venden)))
     if ciudad:
         consulta = consulta.where(Proveedor.ciudad.ilike(f"%{ciudad}%"))
     if solo_preferidos:
@@ -105,9 +116,14 @@ def proveedores(q: str = "", ciudad: str = "", solo_activos: bool = True, limite
     filas = list(db.scalars(consulta.limit(min(limite, 1000))))
     if rubro:  # JSON: se filtra en Python
         filas = [p for p in filas if rubro in (p.rubros or [])]
-    # Preferidos primero: son los que financiera busca mas.
-    filas.sort(key=lambda p: not p.preferido)
-    return [proveedor_dict(p) for p in filas]
+    # Preferidos primero, luego los que tienen compras registradas.
+    from ..modelos import MemoriaCompra
+
+    compras = dict(db.execute(select(MemoriaCompra.proveedor_id, func.count(func.distinct(MemoriaCompra.clave)))
+                              .where(MemoriaCompra.proveedor_id.is_not(None))
+                              .group_by(MemoriaCompra.proveedor_id)).all())
+    filas.sort(key=lambda p: (not p.preferido, -compras.get(p.id, 0)))
+    return [proveedor_dict(p) | {"productos_comprados": compras.get(p.id, 0)} for p in filas]
 
 
 @router.post("/proveedores")
@@ -196,19 +212,21 @@ def guardar_config(clave: str, valor: dict | list, u: Usuario = Depends(requiere
 
 # --- Tablero ----------------------------------------------------------------
 @router.get("/tablero")
-def tablero(u: Usuario = Depends(usuario_actual), db: Session = Depends(obtener_sesion)):
+def tablero(u: Usuario = Depends(usuario_actual), db: Session = Depends(obtener_sesion),
+            eid: str = Depends(empresas.activa)):
     from ..modelos import Clase, Curso, MemoriaCompra
     from .clases import curso_dict
 
     ve_todo = u.tiene("financiera")
-    reqs = db.scalars(select(Requerimiento)).all()
+    reqs = db.scalars(select(Requerimiento).where(Requerimiento.empresa == eid)).all()
     if not ve_todo:
         reqs = [r for r in reqs if r.solicitante_id == u.id]
-    ordenes = db.scalars(select(OrdenCompra).order_by(OrdenCompra.creada_en.desc())).all()
+    ordenes = db.scalars(select(OrdenCompra).where(OrdenCompra.empresa == eid)
+                         .order_by(OrdenCompra.creada_en.desc())).all()
     if not ve_todo:
         mios = {r.id for r in reqs}
         ordenes = [o for o in ordenes if o.requerimiento_id in mios]
-    cursos = db.scalars(select(Curso).order_by(Curso.actualizado_en.desc())).all()
+    cursos = db.scalars(select(Curso).where(Curso.empresa == eid).order_by(Curso.actualizado_en.desc())).all()
     if not ve_todo:
         cursos = [c for c in cursos if c.clase.profesor_id == u.id]
 
@@ -232,7 +250,8 @@ def tablero(u: Usuario = Depends(usuario_actual), db: Session = Depends(obtener_
     aware = lambda d: d if d.tzinfo else d.replace(tzinfo=timezone.utc)  # noqa: E731
     aprobadas_mes = [o for o in ordenes if o.estado in ("aprobada", "pagada", "recibida", "recibida_novedad") and o.aprobada_en
                      and aware(o.aprobada_en) >= inicio_mes]
-    estudios = db.scalars(select(EstudioMercado).where(EstudioMercado.estado == "listo")
+    estudios = db.scalars(select(EstudioMercado).join(Requerimiento)
+                          .where(EstudioMercado.estado == "listo", Requerimiento.empresa == eid)
                           .order_by(EstudioMercado.terminado_en.desc()).limit(50)).all()
     duraciones = [(e.terminado_en - e.iniciado_en).total_seconds() for e in estudios if e.terminado_en and e.iniciado_en]
     ahorro, items_cotizados, por_memoria = 0.0, 0, 0
@@ -248,9 +267,23 @@ def tablero(u: Usuario = Depends(usuario_actual), db: Session = Depends(obtener_
                 por_memoria += 1
     pendientes = [o for o in ordenes if o.estado == "pendiente_aprobacion"]
     actividad = db.scalars(select(Evento).where(Evento.entidad.in_(["requerimiento", "orden", "curso", "clase", "memoria"]))
-                           .order_by(Evento.creado_en.desc()).limit(40)).all()
+                           .order_by(Evento.creado_en.desc()).limit(120)).all()
     visibles_req = {r.id for r in reqs}
     visibles_curso = {c.id for c in cursos}
+    visibles_oc = {o.id for o in ordenes}
+
+    def de_esta_empresa(e: Evento) -> bool:
+        if e.entidad == "requerimiento":
+            return e.entidad_id in visibles_req
+        if e.entidad == "orden":
+            return e.entidad_id in visibles_oc
+        if e.entidad == "curso":
+            return e.entidad_id in visibles_curso
+        if e.entidad == "memoria" and e.accion in ("importacion", "registro_manual"):
+            # entidad_id guarda la posicion de la empresa en empresas.IDS (0 = principal).
+            return e.entidad_id == empresas.IDS.index(eid)
+        return True
+    actividad = [e for e in actividad if de_esta_empresa(e)]
     return {
         "kpis": {
             "por_aprobar": len(pendientes), "por_aprobar_valor": sum(o.total_pagar for o in pendientes),
@@ -259,7 +292,8 @@ def tablero(u: Usuario = Depends(usuario_actual), db: Session = Depends(obtener_
             "cotizando": sum(1 for r in reqs if r.estado == "en_estudio"),
             "ahorro_estimado": ahorro, "items_cotizados": items_cotizados, "por_memoria": por_memoria,
             "duracion_media_estudio_s": sum(duraciones) / len(duraciones) if duraciones else None,
-            "memoria": db.scalar(select(func.count()).select_from(MemoriaCompra)) or 0,
+            "memoria": db.scalar(select(func.count()).select_from(MemoriaCompra)
+                                 .where(MemoriaCompra.empresa == eid)) or 0,
             "clases": db.scalar(select(func.count()).select_from(Clase).where(Clase.activa.is_(True))) or 0,
         },
         "periodo": servicios.config(db, "academico").get("periodo_actual"),

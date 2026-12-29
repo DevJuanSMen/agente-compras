@@ -41,13 +41,17 @@ def guardar_config(db: Session, clave: str, valor) -> None:
         fila.valor = valor
 
 
-def siguiente_consecutivo(db: Session, tipo: str) -> str:
-    """tipo: requerimiento | orden | factura. Atomico dentro del proceso."""
+def siguiente_consecutivo(db: Session, tipo: str, empresa: str | None = None) -> str:
+    """tipo: requerimiento | orden | factura. Cada razon social lleva su propia
+    numeracion (ver empresas.py). Atomico dentro del proceso."""
+    from .empresas import clave_consecutivos
+
+    clave = clave_consecutivos(empresa)
     with _candado_consecutivo:
-        c = config(db, "consecutivos")
+        c = config(db, clave)
         numero = int(c[f"{tipo}_siguiente"])
         c[f"{tipo}_siguiente"] = numero + 1
-        guardar_config(db, "consecutivos", c)
+        guardar_config(db, clave, c)
         db.flush()
         ancho = 4 if tipo != "orden" else 0
         return f"{c[f'{tipo}_prefijo']}{numero:0{ancho}d}" if ancho else f"{c[f'{tipo}_prefijo']}{numero}"

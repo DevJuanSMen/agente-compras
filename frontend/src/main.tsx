@@ -4,6 +4,7 @@ import { createRoot } from 'react-dom/client'
 import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom'
 import { Toaster } from 'sonner'
 import { ProveedorSesion, useSesion } from './auth'
+import { aplicarTema, ProveedorPreferencias, temaGuardado, usePreferencias } from './preferencias'
 import { Layout } from './componentes/Layout'
 import { Cargando } from './componentes/ui'
 import '@fontsource-variable/inter'
@@ -29,6 +30,13 @@ import { RutaCompra } from './paginas/RutaCompra'
 import { Tablero } from './paginas/Tablero'
 import { Usuarios } from './paginas/Usuarios'
 
+aplicarTema(temaGuardado())
+
+function Avisos() {
+  const { tema } = usePreferencias()
+  return <Toaster position="top-right" theme={tema === 'claro' ? 'light' : 'dark'} richColors closeButton />
+}
+
 const clienteConsultas = new QueryClient({
   defaultOptions: { queries: { retry: 1, refetchOnWindowFocus: true, staleTime: 5_000 } },
 })
@@ -45,6 +53,7 @@ function Protegida({ children }: { children: ReactNode }) {
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <QueryClientProvider client={clienteConsultas}>
+      <ProveedorPreferencias>
       <BrowserRouter>
         <ProveedorSesion>
           <Routes>
@@ -72,9 +81,10 @@ createRoot(document.getElementById('root')!).render(
               <Route path="*" element={<Navigate to="/" replace />} />
             </Route>
           </Routes>
-          <Toaster position="top-right" theme="dark" richColors closeButton />
+          <Avisos />
         </ProveedorSesion>
       </BrowserRouter>
+      </ProveedorPreferencias>
     </QueryClientProvider>
   </StrictMode>,
 )

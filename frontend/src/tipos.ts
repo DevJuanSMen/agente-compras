@@ -104,6 +104,8 @@ export interface Sugerencia {
   origen: string
   referencia: string
   alternativas: string[]
+  empresa?: string
+  de_otra_empresa?: boolean
 }
 
 export interface EstudioResumen {
@@ -116,6 +118,7 @@ export interface EstudioResumen {
 export interface RequerimientoResumen {
   id: number
   consecutivo: string
+  empresa?: string
   estado: string
   estado_texto: string
   solicitante: string
@@ -254,6 +257,7 @@ export interface VistaEstudio {
 export interface OrdenResumen {
   id: number
   numero: string
+  empresa?: string
   estado: string
   estado_texto: string
   proveedor_nombre: string
@@ -376,6 +380,20 @@ export interface Proveedor {
   tiene_rut?: boolean
   tiene_certificado?: boolean
   fiscal?: PerfilFiscal
+  productos_comprados?: number
+}
+
+export interface ProductoProveedor {
+  descripcion: string
+  veces: number
+  cantidad: number
+  unidad: string
+  empresas: string[]
+  ultima: string | null
+  precio_min: number | null
+  precio_max: number | null
+  precio_prom: number | null
+  rubro: string
 }
 
 export type ResultadoPedido = 'cumplio' | 'cumplio_tras_devolucion' | 'no_cumplio_aceptado' | 'devolucion' | 'en_curso' | 'no_aplica'
@@ -432,6 +450,7 @@ export interface FichaProveedor {
   }
   pedidos: PedidoProveedor[]
   anotaciones: AnotacionProveedor[]
+  productos: ProductoProveedor[]
 }
 
 export interface Notificacion {
@@ -555,6 +574,7 @@ export interface FilaMemoria {
   origen: 'historico' | 'compra' | 'manual'
   referencia: string
   clase_id: number | null
+  empresa?: string
 }
 
 export interface NotaRuta {

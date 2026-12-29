@@ -1,4 +1,7 @@
-// Cliente de la API. El token vive en localStorage y viaja como Bearer.
+// Cliente de la API. El token vive en localStorage y viaja como Bearer; la razon
+// social activa viaja en X-Empresa.
+import { empresaGuardada } from './preferencias'
+
 const CLAVE_TOKEN = 'compras_token'
 
 export function obtenerToken(): string | null {
@@ -34,6 +37,7 @@ export async function api<T = unknown>(ruta: string, op: Opciones = {}): Promise
   const cabeceras: Record<string, string> = {}
   const token = obtenerToken()
   if (token) cabeceras.Authorization = `Bearer ${token}`
+  cabeceras['X-Empresa'] = empresaGuardada()
   let body: BodyInit | undefined
   if (op.formulario) body = op.formulario
   else if (op.cuerpo !== undefined) {

@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 
 from agente_compras.extraccion import leer_guia
 
-from .. import conversacion, memoria, servicios
+from .. import conversacion, empresas, memoria, servicios
 from ..bd import obtener_sesion
 from ..modelos import ESTADOS_CURSO, Clase, Curso, GuiaClase, MaterialClase, Usuario
 from ..seguridad import requiere, usuario_actual
@@ -283,13 +283,13 @@ class CursoEntrada(BaseModel):
 
 @router.post("/clases/{cid}/cursos")
 def abrir_curso(cid: int, datos: CursoEntrada, u: Usuario = Depends(requiere(*GESTION)),
-                db: Session = Depends(obtener_sesion)):
+                db: Session = Depends(obtener_sesion), empresa: str = Depends(empresas.activa)):
     c = _clase(db, u, cid)
     periodo = datos.periodo.strip() or _periodo(db)
     activo = next((x for x in c.cursos if x.periodo == periodo and x.estado in ("preparando", "conversando")), None)
     if activo:
         raise HTTPException(409, f"Ya hay una conversación abierta para {periodo}")
-    curso = Curso(clase=c, periodo=periodo, estudiantes=datos.estudiantes)
+    curso = Curso(clase=c, periodo=periodo, estudiantes=datos.estudiantes, empresa=empresa)
     db.add(curso)
     db.flush()
     if datos.iniciar:

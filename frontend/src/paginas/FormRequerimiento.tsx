@@ -5,6 +5,7 @@ import { useNavigate, useParams } from 'react-router-dom'
 import { toast } from 'sonner'
 import { api } from '../api'
 import { useSesion } from '../auth'
+import { nombreEmpresa, usePreferencias } from '../preferencias'
 import { Aviso, Boton, Campo, Cargando, EncabezadoPagina, Tarjeta, ZonaArchivo } from '../componentes/ui'
 import type { Catalogos, Requerimiento } from '../tipos'
 
@@ -30,6 +31,7 @@ export function FormRequerimiento() {
   const { id } = useParams()
   const editando = !!id
   const { usuario } = useSesion()
+  const { empresa } = usePreferencias()
   const navegar = useNavigate()
   const { data: cat } = useQuery({ queryKey: ['catalogos'], queryFn: () => api<Catalogos>('/catalogos'), staleTime: 300_000 })
   const { data: existente, isLoading } = useQuery({
@@ -143,6 +145,10 @@ export function FormRequerimiento() {
         subtitulo="Para compras de la institución que no salen de una clase (equipos, papelería, mantenimiento…). El agente cotiza y arma las órdenes; financiera aprueba." />
 
       <div className="space-y-5">
+        <Aviso tipo={empresa === 'uparsistemas' ? 'info' : 'exito'}>
+          Razón social: <b>{nombreEmpresa(editando ? existente?.empresa : empresa)}</b>.
+          {!editando && ' Si la compra es de la otra, cámbiela en el menú lateral antes de crearlo.'}
+        </Aviso>
         {!editando && (
           <div className="vidrio borde-degradado p-5">
             <div className="mb-3 flex items-center gap-2">

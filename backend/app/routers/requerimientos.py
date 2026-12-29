@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session
 
 from agente_compras.mercado import fuentes as catalogo_fuentes
 
-from .. import flujo, servicios
+from .. import empresas, flujo, servicios
 from ..ajustes import DIR_ARCHIVOS
 from ..bd import obtener_sesion
 from ..documentos import excel, pdf
@@ -107,8 +107,8 @@ def _aplicar(req: Requerimiento, datos: RequerimientoEntrada) -> None:
 # ---------------------------------------------------------------------------
 @router.get("")
 def listar(estado: str = "", q: str = "", mios: bool = False, u: Usuario = Depends(usuario_actual),
-           db: Session = Depends(obtener_sesion)):
-    consulta = select(Requerimiento).order_by(Requerimiento.creado_en.desc())
+           db: Session = Depends(obtener_sesion), empresa: str = Depends(empresas.activa)):
+    consulta = select(Requerimiento).where(Requerimiento.empresa == empresa).order_by(Requerimiento.creado_en.desc())
     if mios or not u.tiene("financiera"):
         consulta = consulta.where(Requerimiento.solicitante_id == u.id)
     if estado:
@@ -122,9 +122,10 @@ def listar(estado: str = "", q: str = "", mios: bool = False, u: Usuario = Depen
 
 @router.post("")
 def crear(datos: RequerimientoEntrada, u: Usuario = Depends(requiere("solicitante", "financiera")),
-          db: Session = Depends(obtener_sesion)):
+          db: Session = Depends(obtener_sesion), empresa: str = Depends(empresas.activa)):
     _validar_fuentes(datos)
-    req = Requerimiento(consecutivo=servicios.siguiente_consecutivo(db, "requerimiento"), solicitante_id=u.id,
+    req = Requerimiento(consecutivo=servicios.siguiente_consecutivo(db, "requerimiento", empresa), empresa=empresa,
+                        solicitante_id=u.id,
                         fecha_solicitud=date.today())
     _aplicar(req, datos)
     db.add(req)
@@ -361,7 +362,7 @@ def solicitud_cotizacion(rid: int, proveedor_id: Optional[int] = None, u: Usuari
     """Texto de solicitud de cotizacion para proveedores locales (paso "enviar
     solicitud de cotizacion al proveedor" del flujograma)."""
     req = obtener(db, u, rid)
-    emp = servicios.config(db, "empresa")
+    emp = empresas.datos(db, req.empresa)
     prov = db.get(Proveedor, proveedor_id) if proveedor_id else None
     lineas = "\n".join(
         f"{n}. {i.cantidad:g} {i.unidad} - {i.descripcion}" + (f" ({i.especificaciones})" if i.especificaciones else "")
@@ -398,7 +399,7 @@ def doc_ruta(rid: int, token: str = Query(...), db: Session = Depends(obtener_se
 
     u = _usuario_descarga(token, db)
     req = obtener(db, u, rid)
-    datos = ruta.pdf(ruta.construir(db, req), servicios.config(db, "empresa"))
+    datos = ruta.pdf(ruta.construir(db, req), empresas.datos(db, req.empresa))
     return _archivo(datos, f"Ruta_compra_{req.consecutivo}.pdf", "application/pdf")
 
 
@@ -421,7 +422,7 @@ def doc_estudio(rid: int, token: str = Query(...), db: Session = Depends(obtener
     e = flujo.estudio_vigente(req)
     if not e:
         raise HTTPException(404, "Aún no hay estudio de mercado")
-    datos = pdf.pdf_estudio(req, e.resultado or {}, [i for i in req.items], servicios.config(db, "empresa"),
+    datos = pdf.pdf_estudio(req, e.resultado or {}, [i for i in req.items], empresas.datos(db, req.empresa),
                             e.version, e.terminado_en)
     return _archivo(datos, f"Estudio_mercado_{req.consecutivo}.pdf", "application/pdf")
 
@@ -438,7 +439,7 @@ def doc_cuadro(rid: int, token: str = Query(...), db: Session = Depends(obtener_
                    if o.relevancia in ("exacto", "equivalente") and o.metodo != "buscador" and o.precio]
         validas.sort(key=lambda o: o.get("precio_unitario") or 1e18)
         filas.append({"item": i, "ofertas": validas, "seleccion": i.seleccion})
-    datos = excel.cuadro_comparativo(req, filas, servicios.config(db, "empresa"), servicios.config(db, "firmas"))
+    datos = excel.cuadro_comparativo(req, filas, empresas.datos(db, req.empresa), servicios.config(db, "firmas"))
     return _archivo(datos, f"Cuadro_comparativo_{req.consecutivo}.xlsx",
                     "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
 
@@ -447,7 +448,7 @@ def doc_cuadro(rid: int, token: str = Query(...), db: Session = Depends(obtener_
 def doc_requerimiento(rid: int, token: str = Query(...), db: Session = Depends(obtener_sesion)):
     u = _usuario_descarga(token, db)
     req = obtener(db, u, rid)
-    datos = excel.formato_requerimiento(req, servicios.config(db, "empresa"))
+    datos = excel.formato_requerimiento(req, empresas.datos(db, req.empresa))
     return _archivo(datos, f"Requerimiento_{req.consecutivo}.xlsx",
                     "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
 

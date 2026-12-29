@@ -183,7 +183,7 @@ def cuadro_comparativo(req: Requerimiento, filas: list[dict], empresa: dict, fir
 def formato_requerimiento(req: Requerimiento, empresa: dict) -> bytes:
     wb = Workbook()
     ws = wb.active
-    ws.title = "REQUERIMIENTO UPARSISTEM SAS"
+    ws.title = f"REQUERIMIENTO {empresa['nombre']}"[:31]
     for col, w in {"A": 12, "B": 30, "C": 30, "D": 30, "E": 38}.items():
         ws.column_dimensions[col].width = w
     _rango(ws, "A1:E2", f"FORMATO DE REQUERIMIENTO - {empresa['nombre']}   ({req.consecutivo})",

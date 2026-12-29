@@ -81,6 +81,8 @@ class Requerimiento(Base):
     __tablename__ = "requerimientos"
     id: Mapped[int] = mapped_column(primary_key=True)
     consecutivo: Mapped[str] = mapped_column(String(40), unique=True, index=True)
+    # Razon social que compra (ver empresas.py).
+    empresa: Mapped[str] = mapped_column(String(30), default="uparsistem", index=True)
     solicitante_id: Mapped[int] = mapped_column(ForeignKey("usuarios.id"))
     nombre_cargo: Mapped[str] = mapped_column(String(200))
     area: Mapped[str] = mapped_column(String(160), default="")
@@ -303,6 +305,8 @@ class OrdenCompra(Base):
     __tablename__ = "ordenes"
     id: Mapped[int] = mapped_column(primary_key=True)
     numero: Mapped[str] = mapped_column(String(40), unique=True, index=True)
+    # Razon social que compra (ver empresas.py).
+    empresa: Mapped[str] = mapped_column(String(30), default="uparsistem", index=True)
     requerimiento_id: Mapped[int] = mapped_column(ForeignKey("requerimientos.id"))
     proveedor_id: Mapped[Optional[int]] = mapped_column(ForeignKey("proveedores.id"), nullable=True)
     proveedor_nombre: Mapped[str] = mapped_column(String(200))
@@ -520,6 +524,8 @@ class Curso(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     clase_id: Mapped[int] = mapped_column(ForeignKey("clases.id", ondelete="CASCADE"))
     periodo: Mapped[str] = mapped_column(String(20), index=True)
+    # Razon social que compra (ver empresas.py).
+    empresa: Mapped[str] = mapped_column(String(30), default="uparsistem", index=True)
     estudiantes: Mapped[int] = mapped_column(Integer, default=0)
     estado: Mapped[str] = mapped_column(String(20), default="preparando", index=True)
     # Propuesta vigente: [{material_id, descripcion, unidad, cantidad, por_estudiante, ajustado}]
@@ -570,6 +576,8 @@ class MemoriaCompra(Base):
     programa: Mapped[str] = mapped_column(String(200), default="")
     origen: Mapped[str] = mapped_column(String(20), default="historico")  # historico | compra | manual
     referencia: Mapped[str] = mapped_column(String(120), default="")  # OC o archivo de origen
+    # Razon social que compra (ver empresas.py).
+    empresa: Mapped[str] = mapped_column(String(30), default="uparsistem", index=True)
     creado_en: Mapped[datetime] = mapped_column(FechaUTC(), default=ahora)
 
     proveedor: Mapped[Optional[Proveedor]] = relationship()

@@ -26,7 +26,11 @@ def _solicitud(db: Session, token: str) -> SolicitudCotizacion:
 
 def _vista(db: Session, s: SolicitudCotizacion) -> dict:
     prov = db.get(Proveedor, s.proveedor_id)
-    emp = servicios.config(db, "empresa")
+    from ..empresas import datos as datos_empresa
+    from ..modelos import Requerimiento
+
+    req = db.get(Requerimiento, s.requerimiento_id)
+    emp = datos_empresa(db, req.empresa if req else None)
     return {"empresa": emp["nombre"], "proveedor": prov.nombre if prov else "", "estado": s.estado,
             "mensajes": s.mensajes or [], "items": [{k: i[k] for k in ("descripcion", "cantidad", "unidad")}
                                                     for i in s.items or []]}

@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session
 
 from agente_compras.extraccion import CompraHistorica, leer_historico
 
-from .. import memoria, servicios
+from .. import empresas, memoria, servicios
 from ..bd import obtener_sesion
 from ..modelos import MemoriaCompra, Usuario
 from ..seguridad import requiere
@@ -31,21 +31,23 @@ def fila(m: MemoriaCompra) -> dict:
             "proveedor_id": m.proveedor_id, "fuente": m.fuente, "url": m.url, "precio_unitario": m.precio_unitario,
             "unidad": m.unidad, "cantidad": m.cantidad, "fecha": m.fecha.isoformat() if m.fecha else None,
             "programa": m.programa, "origen": m.origen, "referencia": m.referencia,
-            "clase_id": m.clase_id}
+            "clase_id": m.clase_id, "empresa": m.empresa}
 
 
 @router.get("")
 def listar(q: str = "", proveedor: str = "", limite: int = 300, _: Usuario = Depends(requiere("financiera")),
-           db: Session = Depends(obtener_sesion)):
-    consulta = select(MemoriaCompra).order_by(MemoriaCompra.fecha.desc().nullslast(), MemoriaCompra.id.desc())
+           db: Session = Depends(obtener_sesion), eid: str = Depends(empresas.activa)):
+    consulta = (select(MemoriaCompra).where(MemoriaCompra.empresa == eid)
+                .order_by(MemoriaCompra.fecha.desc().nullslast(), MemoriaCompra.id.desc()))
     if q:
         like = f"%{q}%"
         consulta = consulta.where(or_(MemoriaCompra.descripcion.ilike(like), MemoriaCompra.proveedor_nombre.ilike(like),
                                       MemoriaCompra.programa.ilike(like)))
     if proveedor:
         consulta = consulta.where(MemoriaCompra.proveedor_nombre == proveedor)
-    total = db.scalar(select(func.count()).select_from(MemoriaCompra)) or 0
+    total = db.scalar(select(func.count()).select_from(MemoriaCompra).where(MemoriaCompra.empresa == eid)) or 0
     proveedores = db.execute(select(MemoriaCompra.proveedor_nombre, func.count())
+                             .where(MemoriaCompra.empresa == eid)
                              .group_by(MemoriaCompra.proveedor_nombre)
                              .order_by(func.count().desc()).limit(12)).all()
     return {"total": total, "filas": [fila(m) for m in db.scalars(consulta.limit(min(limite, 1000)))],
@@ -54,9 +56,9 @@ def listar(q: str = "", proveedor: str = "", limite: int = 300, _: Usuario = Dep
 
 @router.get("/consultar")
 def consultar(descripcion: str, _: Usuario = Depends(requiere("financiera", "solicitante")),
-              db: Session = Depends(obtener_sesion)):
+              db: Session = Depends(obtener_sesion), eid: str = Depends(empresas.activa)):
     """¿Donde compraria el agente esto? (para probar la memoria)."""
-    return {"sugerencia": memoria.sugerencia(db, descripcion)}
+    return {"sugerencia": memoria.sugerencia(db, descripcion, empresa=eid)}
 
 
 class Entrada(BaseModel):
@@ -70,18 +72,19 @@ class Entrada(BaseModel):
 
 
 @router.post("")
-def crear(datos: Entrada, u: Usuario = Depends(requiere("financiera")), db: Session = Depends(obtener_sesion)):
+def crear(datos: Entrada, u: Usuario = Depends(requiere("financiera")), db: Session = Depends(obtener_sesion),
+          eid: str = Depends(empresas.activa)):
     r = memoria.importar(db, [CompraHistorica(
         descripcion=datos.descripcion, proveedor=datos.proveedor_nombre, precio_unitario=datos.precio_unitario,
         unidad=datos.unidad, fecha=datos.fecha.isoformat() if datos.fecha else "", programa=datos.programa)],
-        referencia="Registro manual")
+        referencia="Registro manual", empresa=eid)
     m = db.scalar(select(MemoriaCompra).order_by(MemoriaCompra.id.desc()).limit(1))
     if m is not None and r["nuevas"]:
         m.origen = "manual"
         if datos.url:
             m.url = datos.url
             m.fuente = m.fuente or memoria.fuente_de_proveedor(m.proveedor_nombre, datos.url)
-    servicios.registrar(db, "memoria", 0, u, "registro_manual", datos.descripcion[:200])
+    servicios.registrar(db, "memoria", empresas.IDS.index(eid), u, "registro_manual", datos.descripcion[:200])
     db.commit()
     return r
 
@@ -99,7 +102,7 @@ def borrar(mid: int, u: Usuario = Depends(requiere("financiera")), db: Session =
 
 @router.post("/importar")
 def importar(archivos: list[UploadFile] = File(...), u: Usuario = Depends(requiere("financiera")),
-             db: Session = Depends(obtener_sesion)):
+             db: Session = Depends(obtener_sesion), eid: str = Depends(empresas.activa)):
     """Paquete de compras viejas: Excel/CSV (por columnas) u ordenes/facturas en PDF (con IA)."""
     informes = []
     for archivo in archivos:
@@ -114,13 +117,14 @@ def importar(archivos: list[UploadFile] = File(...), u: Usuario = Depends(requie
             continue
         try:
             compras = leer_historico(datos, nombre)
-            r = memoria.importar(db, compras, referencia=nombre[:120])
+            r = memoria.importar(db, compras, referencia=nombre[:120], empresa=eid, crear_proveedores=True)
             db.flush()
+            r["rubros"] = memoria.asignar_rubros(db)
             informes.append({"archivo": nombre, "leidas": len(compras), **r})
         except Exception as exc:
             log.exception("No se pudo importar %s", nombre)
             informes.append({"archivo": nombre, "error": str(exc)[:300]})
-    servicios.registrar(db, "memoria", 0, u, "importacion",
+    servicios.registrar(db, "memoria", empresas.IDS.index(eid), u, "importacion",
                         "; ".join(f"{i['archivo']}: {i.get('nuevas', 0)}" for i in informes)[:1000])
     db.commit()
     return {"informes": informes}

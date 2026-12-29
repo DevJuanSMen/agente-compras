@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
-  ArrowLeft, ClipboardList, FileText, MessageSquarePlus, Package, Pencil, Plus, Star, ThumbsDown, ThumbsUp, Trash2, Upload, X,
+  ArrowLeft, ClipboardList, FileText, MessageSquarePlus, Package, Pencil, Plus, ShoppingBasket, Star, ThumbsDown, ThumbsUp, Trash2, Upload, X,
 } from 'lucide-react'
 import { useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
@@ -66,6 +66,7 @@ export function FichaProveedor() {
 
       <div className="grid grid-cols-1 gap-5 xl:grid-cols-3">
         <div className="min-w-0 space-y-5 xl:col-span-2">
+          <Productos f={f} />
           <InfoRut proveedor={p} rut={f.rut} tieneRut={!!f.documentos.rut} alCambiar={refrescar} />
           <Pedidos f={f} />
           <Anotaciones f={f} proveedorId={p.id} alCambiar={refrescar} />
@@ -93,6 +94,40 @@ export function FichaProveedor() {
       </div>
       {editando && <ModalProveedor p={p} alCerrar={() => setEditando(false)} alHecho={refrescar} />}
     </>
+  )
+}
+
+function Productos({ f }: { f: Ficha }) {
+  const [todos, setTodos] = useState(false)
+  const lista = todos ? f.productos : f.productos.slice(0, 12)
+  return (
+    <Tarjeta titulo={`Qué le compramos (${f.productos.length})`} icono={<ShoppingBasket className="size-4" />} sinPadding>
+      {!f.productos.length ? <Vacio titulo="Sin compras registradas"><p className="text-sm text-slate-500">Al importar el histórico de Siigo o aprobar órdenes, aquí aparece lo que vende este proveedor.</p></Vacio> : (
+        <>
+          <div className="overflow-x-auto">
+            <table className="tabla">
+              <thead><tr><th>Producto</th><th className="text-right">Veces</th><th className="text-right">Cantidad</th><th className="text-right">Precio (con IVA)</th><th>Razón social</th></tr></thead>
+              <tbody>
+                {lista.map((x) => (
+                  <tr key={x.descripcion}>
+                    <td className="font-medium">{x.descripcion}<div className="text-[11px] font-normal text-slate-500">{x.rubro}</div></td>
+                    <td className="text-right">{x.veces}</td>
+                    <td className="whitespace-nowrap text-right">{numero(x.cantidad)}{x.unidad !== 'UND' || Number.isInteger(x.cantidad) ? ` ${x.unidad}` : ''}</td>
+                    <td className="whitespace-nowrap text-right">{x.precio_min === null ? '—' : x.precio_min === x.precio_max ? pesos(x.precio_min) : `${pesos(x.precio_min)} – ${pesos(x.precio_max)}`}</td>
+                    <td className="whitespace-nowrap text-xs">{x.empresas.map((e) => e === 'uparsistemas' ? 'UPARSISTEMAS' : 'UPARSISTEM').join(' · ')}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          {f.productos.length > 12 && (
+            <button onClick={() => setTodos(!todos)} className="w-full border-t border-slate-100 py-2 text-sm font-medium text-marca-700 hover:bg-slate-50">
+              {todos ? 'Ver menos' : `Ver los ${f.productos.length} productos`}
+            </button>
+          )}
+        </>
+      )}
+    </Tarjeta>
   )
 }
 

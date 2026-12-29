@@ -82,7 +82,9 @@ def crear(db: Session, req: Requerimiento, prov: Proveedor, item_ids: list[int],
     items = [i for i in req.items if not i.excluido and (not item_ids or i.id in item_ids)]
     if not items:
         raise HTTPException(400, "Elija al menos un ítem")
-    emp = servicios.config(db, "empresa")
+    from .empresas import datos as datos_empresa
+
+    emp = datos_empresa(db, req.empresa)
     lineas = "\n".join(f"{n}. {i.descripcion} — {i.cantidad:g} {i.unidad.lower()}"
                        + (f" ({i.especificaciones})" if i.especificaciones else "")
                        for n, i in enumerate(items, start=1))

@@ -342,7 +342,7 @@ def generar_ordenes(db: Session, req: Requerimiento, usuario: Usuario, *, forma_
         else:
             proveedor = buscar_proveedor(db, sel0.get("tienda", ""), fuente)
         oc = OrdenCompra(
-            numero=servicios.siguiente_consecutivo(db, "orden"),
+            numero=servicios.siguiente_consecutivo(db, "orden", req.empresa), empresa=req.empresa,
             requerimiento=req,
             proveedor_id=proveedor.id if proveedor else None,
             proveedor_nombre=proveedor.nombre if proveedor else (RAZON_SOCIAL.get(fuente) or sel0.get("tienda")),
@@ -457,7 +457,7 @@ def aprobar_orden(db: Session, oc: OrdenCompra, usuario: Usuario) -> Factura:
     oc.estado = "aprobada"
     oc.aprobada_por_id = usuario.id
     oc.aprobada_en = _ahora()
-    factura = Factura(numero=servicios.siguiente_consecutivo(db, "factura"), orden=oc,
+    factura = Factura(numero=servicios.siguiente_consecutivo(db, "factura", oc.empresa), orden=oc,
                       total_pagar=oc.total_pagar)
     db.add(factura)
     req = oc.requerimiento

@@ -283,7 +283,8 @@ def confirmar(db: Session, curso: Curso, usuario: Usuario | None) -> Mensaje:
     profesor = clase.profesor
     solicitante = profesor or usuario or servicios.agente(db)
     req = Requerimiento(
-        consecutivo=servicios.siguiente_consecutivo(db, "requerimiento"), solicitante_id=solicitante.id,
+        consecutivo=servicios.siguiente_consecutivo(db, "requerimiento", curso.empresa), empresa=curso.empresa,
+        solicitante_id=solicitante.id,
         nombre_cargo=f"{profesor.nombre} - Docente" if profesor else "Agente de compras",
         area="Sede principal - Académica", destino=f"{clase.nombre}" + (f" ({clase.programa})" if clase.programa else ""),
         tipo="Académico", fecha_solicitud=date.today(), origen="clase", curso_id=curso.id,
@@ -302,7 +303,8 @@ def confirmar(db: Session, curso: Curso, usuario: Usuario | None) -> Mensaje:
     servicios.registrar(db, "requerimiento", req.id, usuario, "creado",
                         f"Desde la clase {clase.nombre} ({curso.periodo}), confirmado por el profesor")
     flujo.enviar(db, req, solicitante)
-    conocidos = sum(1 for i in req.items if memoria.sugerencia(db, i.descripcion, i.especificaciones, clase.id))
+    conocidos = sum(1 for i in req.items if memoria.sugerencia(db, i.descripcion, i.especificaciones, clase.id,
+                                                                     req.empresa))
     extra = (f" De {len(req.items)} materiales, {conocidos} ya sé dónde se compran por compras anteriores."
              if conocidos else "")
     servicios.notificar(db, servicios.usuarios_con_rol(db, "financiera"),

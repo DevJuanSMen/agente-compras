@@ -74,14 +74,34 @@ def similitud(a: str, b: str) -> float:
 # ---------------------------------------------------------------------------
 # Consulta
 # ---------------------------------------------------------------------------
-def sugerencia(db: Session, descripcion: str, especificaciones: str = "", clase_id: int | None = None) -> dict | None:
-    """El proveedor al que iria el agente para este item, o None si no lo conoce."""
+def sugerencia(db: Session, descripcion: str, especificaciones: str = "", clase_id: int | None = None,
+               empresa: str | None = None) -> dict | None:
+    """El proveedor al que iria el agente para este item, o None si no lo conoce.
+
+    Con `empresa`, primero busca en lo que compro esa razon social; si nunca lo ha
+    comprado, usa lo que compro la otra (comparten proveedores) y lo dice."""
+    if empresa:
+        propia = _sugerencia(db, descripcion, especificaciones, clase_id, empresa)
+        if propia:
+            return propia
+        otra = _sugerencia(db, descripcion, especificaciones, clase_id, None)
+        if otra:
+            otra["de_otra_empresa"] = True
+        return otra
+    return _sugerencia(db, descripcion, especificaciones, clase_id, None)
+
+
+def _sugerencia(db: Session, descripcion: str, especificaciones: str, clase_id: int | None,
+                empresa: str | None) -> dict | None:
     texto = f"{descripcion} {especificaciones}".strip()
     candidatos: list[tuple[float, MemoriaCompra]] = []
     objetivo = set(fichas(texto))  # filtro rapido: al menos una palabra en comun
     if not objetivo:
         return None
-    for m in db.scalars(select(MemoriaCompra)):
+    consulta = select(MemoriaCompra)
+    if empresa:
+        consulta = consulta.where(MemoriaCompra.empresa == empresa)
+    for m in db.scalars(consulta):
         if not objetivo & set(m.clave.split()):
             continue
         # Las especificaciones ("uno por practica", "si no tiene") a veces solo
@@ -111,7 +131,7 @@ def sugerencia(db: Session, descripcion: str, especificaciones: str = "", clase_
         "fuente": ultima.fuente, "url": ultima.url, "precio_unitario": ultima.precio_unitario,
         "unidad": ultima.unidad, "fecha": ultima.fecha.isoformat() if ultima.fecha else None,
         "descripcion": ultima.descripcion, "veces": len(grupo), "similitud": s_max,
-        "origen": ultima.origen, "referencia": ultima.referencia,
+        "origen": ultima.origen, "referencia": ultima.referencia, "empresa": ultima.empresa,
         "alternativas": sorted({g[0][1].proveedor_nombre for g in por_proveedor.values()} - {ultima.proveedor_nombre})[:3],
     }
 
@@ -157,9 +177,42 @@ def buscar_proveedor(db: Session, nombre: str, nit: str = "") -> Proveedor | Non
     return mejor if puntaje >= 0.75 else None
 
 
-def importar(db: Session, compras: list[CompraHistorica], referencia: str = "") -> dict:
+def empresa_de_texto(texto: str) -> str | None:
+    """Razon social que dice el encabezado de un informe (nombre o NIT)."""
+    from .empresas import PRINCIPAL
+
+    t = _ascii(texto)
+    if not t:
+        return None
+    if "uparsistemas" in t.replace(" ", ""):
+        return "uparsistemas"
+    if "901715627" in re.sub(r"\D", "", t) or "uparsistem" in t.replace(" ", ""):
+        return PRINCIPAL
+    return None
+
+
+def digito_verificacion(nit: str) -> str:
+    """DV de la DIAN (modulo 11) para un NIT o una cedula."""
+    pesos = [3, 7, 13, 17, 19, 23, 29, 37, 41, 43, 47, 53, 59, 67, 71]
+    digitos = re.sub(r"\D", "", nit or "")
+    if not digitos or len(digitos) > len(pesos):
+        return ""
+    suma = sum(int(d) * pesos[i] for i, d in enumerate(reversed(digitos)))
+    r = suma % 11
+    return str(11 - r if r > 1 else r)
+
+
+def importar(db: Session, compras: list[CompraHistorica], referencia: str = "", empresa: str | None = None,
+             crear_proveedores: bool = False) -> dict:
+    """Guarda compras viejas en la memoria. La empresa sale del encabezado del
+    archivo (Siigo lo trae) y si no, de la que este activa. Con
+    `crear_proveedores`, los terceros con NIT que no estan en el listado se crean
+    (el NIT lo da la contabilidad, no se inventa)."""
+    from .empresas import PRINCIPAL
+
     nuevas, omitidas = 0, 0
-    existentes = {(m.clave, _ascii(m.proveedor_nombre), m.fecha, m.precio_unitario)
+    creados: list[str] = []
+    existentes = {(m.clave, _ascii(m.proveedor_nombre), m.fecha, m.precio_unitario, m.referencia, m.empresa)
                   for m in db.scalars(select(MemoriaCompra))}
     cache_prov: dict[str, Proveedor | None] = {}
     for c in compras:
@@ -168,11 +221,24 @@ def importar(db: Session, compras: list[CompraHistorica], referencia: str = "") 
             continue
         k = f"{c.proveedor}|{c.nit}"
         if k not in cache_prov:
-            cache_prov[k] = buscar_proveedor(db, c.proveedor, c.nit)
+            prov = buscar_proveedor(db, c.proveedor, c.nit)
+            if prov is None and crear_proveedores and re.sub(r"\D", "", c.nit or ""):
+                nit = re.sub(r"\D", "", c.nit)
+                prov = Proveedor(
+                    nombre=c.proveedor.strip()[:200], tipo_identificacion="NIT" if len(nit) == 9 and nit[0] in "89"
+                    else "Cédula de ciudadanía", identificacion=nit, dv=digito_verificacion(nit),
+                    ciudad="Valledupar", recurrente=True, rubros=[],
+                    notas=f"Creado desde el histórico de compras ({(c.referencia or referencia)[:80]}).")
+                db.add(prov)
+                db.flush()
+                creados.append(prov.nombre)
+            cache_prov[k] = prov
         prov = cache_prov[k]
         fecha = date.fromisoformat(c.fecha) if re.match(r"^\d{4}-\d{2}-\d{2}$", c.fecha or "") else None
         nombre = prov.nombre if prov else c.proveedor.strip()
-        firma = (clave(c.descripcion), _ascii(nombre), fecha, c.precio_unitario)
+        ref = (c.referencia or referencia)[:120]
+        emp = empresa_de_texto(getattr(c, "empresa", "")) or empresa or PRINCIPAL
+        firma = (clave(c.descripcion), _ascii(nombre), fecha, c.precio_unitario, ref, emp)
         if firma in existentes:
             omitidas += 1
             continue
@@ -181,9 +247,9 @@ def importar(db: Session, compras: list[CompraHistorica], referencia: str = "") 
             descripcion=c.descripcion.strip()[:1000], clave=firma[0], proveedor_id=prov.id if prov else None,
             proveedor_nombre=nombre[:200], fuente=fuente_de_proveedor(nombre, prov.sitio_web if prov else ""),
             precio_unitario=c.precio_unitario, unidad=(c.unidad or "UND")[:30], cantidad=c.cantidad, fecha=fecha,
-            programa=c.programa[:200], origen="historico", referencia=(c.referencia or referencia)[:120]))
+            programa=c.programa[:200], origen="historico", referencia=ref, empresa=emp))
         nuevas += 1
-    return {"nuevas": nuevas, "omitidas": omitidas}
+    return {"nuevas": nuevas, "omitidas": omitidas, "proveedores_creados": creados}
 
 
 def aprender_de_orden(db: Session, oc: OrdenCompra) -> int:
@@ -209,7 +275,7 @@ def aprender_de_orden(db: Session, oc: OrdenCompra) -> int:
             url=(l.url_fuente or "")[:600], precio_unitario=l.vr_unitario / unidades if unidades else l.vr_unitario,
             unidad=item.unidad if item else "UND", cantidad=item.cantidad if item else l.cantidad,
             fecha=oc.fecha, clase_id=clase_id, programa=(item.programa if item else "")[:200],
-            origen="compra", referencia=oc.numero))
+            origen="compra", referencia=oc.numero, empresa=oc.empresa))
         n += 1
     return n
 
@@ -250,8 +316,11 @@ def aplicar(resultado: EstudioItem, sug: dict | None, umbral_pct: float) -> None
             resultado.ofertas.insert(0, habitual)
 
     rec = resultado.oferta(resultado.recomendada_id)
-    texto_hab = (f"Proveedor habitual de UPARSISTEM para este ítem: {nombre} "
+    quien = "UPARSISTEMAS" if sug.get("empresa") == "uparsistemas" else "UPARSISTEM"
+    texto_hab = (f"Proveedor habitual de {quien} para este ítem: {nombre} "
                  f"({sug['veces']} compra(s) parecida(s), la última {fecha}).")
+    if sug.get("de_otra_empresa"):
+        texto_hab += " (Lo compró la otra razón social; esta no lo ha comprado antes.)"
     if habitual is None:
         resultado.alertas.insert(0, texto_hab + " Esta vez no se encontró ese producto en su tienda; "
                                  "se recomienda la mejor opción verificada.")
@@ -293,3 +362,99 @@ def _oferta_historica(resultado: EstudioItem, sug: dict) -> Oferta | None:
                                   detalle="Precio de la última compra (proveedor sin tienda en línea)")
     o.puntaje = 1.0
     return o
+
+
+# ---------------------------------------------------------------------------
+# Que vende cada proveedor (rubros a partir de lo que se le ha comprado)
+# ---------------------------------------------------------------------------
+# Complementa las palabras del estudio de mercado con lo que aparece en Siigo.
+_RUBROS_EXTRA = {
+    "cocina": ("albahaca", "arracacha", "berenjena", "brocoli", "cebollin", "cogollito", "espinaca", "fresa",
+               "hierba buena", "kiwi", "manzana", "pera", "pina", "uchuva", "aji", "apio", "arandano", "tabasco",
+               "nacho", "crema de leche", "guayaba", "guineo", "hielo", "jengibre", "lechuga", "menta", "mora",
+               "paprika", "perejil", "maracuya", "vijao", "romero", "semilla", "tomillo", "aceituna", "alcaparra",
+               "champinon", "jamon", "langostino", "mayonesa", "panko", "parmesano", "pasta", "penne", "peperoni",
+               "pizza", "quesillo", "salami", "salchicha", "suero", "tocineta", "tocino", "vino", "almeja",
+               "calamar", "camaron", "carvina", "corvina", "mejillon", "marisco", "palmito", "pulpo", "salmon",
+               "tilapia", "bocadillo", "bunuelo", "capacillo", "cereza", "chocolate", "durazno", "fecula",
+               "gelatina", "levadura", "margarina", "merengue", "pan ", "pan de", "polvo para hornear", "relleno",
+               "topping", "uvas pasas", "hojaldre", "masa", "trigo", "yogurt", "chivo", "costilla", "emparejadura",
+               "panceta", "pechuga", "punta gorda", "tripa", "azafran", "leche", "oleoflor", "pimenton", "papa",
+               "repostería", "reposteria", "manga pastelera", "brandy", "campari", "cerveza", "coctail", "whisky",
+               "whiskey", "licor", "baileys", "ginebra", "tequila", "tonica", "soda", "gaseosa", "sirope",
+               "mostaza", "esencia", "dagusto", "cerdo", "carne", "pescado"),
+    "electricidad": ("alambre", "awg", "bloque distribucion", "bombillo", "cable", "caja tipo rawell", "cofre",
+                     "conector", "prensa cable", "pulsador", "terminal", "bornera", "conduleta", "fusible", "riel",
+                     "temporizador", "relay", "rele", "suiche", "termico", "termofusible", "bimetalico", "sensor",
+                     "taimer", "bateria", "broche", "solar", "resistencia", "cinta aislante", "motor"),
+    "ferreteria": ("tornillo", "tuerca", "arandela", "varilla", "platina", "segueta", "soldadura", "hidrosolda",
+                   "chazo", "grapa", "drywall", "curva", "dobladora", "amarre plastico", "pie de amigo",
+                   "nivelador", "nylon", "rubatex", "vinilo", "r134", "butano", "aceite sintetico", "filtro"),
+    "salud": ("mascarilla", "protector auditivo", "tapaoido", "tapabocas", "guante"),
+    "hogar": ("papel aluminio", "papel pelicula", "toalla cocina", "bolsa reutilizable", "copa", "vaso de cristal",
+              "contenedor", "base circular", "palos de pincho"),
+}
+
+
+def rubro_de_producto(descripcion: str) -> str:
+    from agente_compras.mercado.estudio import _rubro_por_palabras
+
+    t = f" {_ascii(descripcion)} "
+    for rubro, palabras in _RUBROS_EXTRA.items():
+        if any(p in t for p in palabras):
+            return rubro
+    return _rubro_por_palabras(t)
+
+
+def asignar_rubros(db: Session, minimo_pct: float = 15) -> list[dict]:
+    """A cada proveedor del historico le agrega los rubros que suman al menos el
+    `minimo_pct` % de sus productos distintos (o 3 productos). No quita rubros que
+    financiera haya puesto a mano."""
+    productos: dict[int, dict[str, str]] = defaultdict(dict)
+    for m in db.scalars(select(MemoriaCompra).where(MemoriaCompra.proveedor_id.is_not(None))):
+        productos[m.proveedor_id][m.clave] = m.descripcion
+    cambios = []
+    for pid, claves in productos.items():
+        prov = db.get(Proveedor, pid)
+        if prov is None or not claves:
+            continue
+        conteo: dict[str, int] = defaultdict(int)
+        for descripcion in claves.values():
+            conteo[rubro_de_producto(descripcion)] += 1
+        nuevos = [r for r, n in sorted(conteo.items(), key=lambda x: -x[1])
+                  if r != "general" and (n * 100 / len(claves) >= minimo_pct or n >= 3)]
+        actuales = list(prov.rubros or [])
+        agregar = [r for r in nuevos if r not in actuales]
+        if not actuales and not nuevos:
+            agregar = ["general"]
+        if agregar:
+            prov.rubros = actuales + agregar
+            cambios.append({"proveedor": prov.nombre, "rubros": prov.rubros})
+    return cambios
+
+
+def productos_de_proveedor(db: Session, proveedor_id: int, empresa: str | None = None) -> list[dict]:
+    """Lo que se le ha comprado a un proveedor, agrupado por producto."""
+    consulta = select(MemoriaCompra).where(MemoriaCompra.proveedor_id == proveedor_id)
+    if empresa:
+        consulta = consulta.where(MemoriaCompra.empresa == empresa)
+    grupos: dict[str, dict] = {}
+    for m in db.scalars(consulta):
+        g = grupos.setdefault(m.clave, {"descripcion": m.descripcion, "veces": 0, "cantidad": 0.0, "precios": [],
+                                        "unidad": m.unidad, "empresas": set(), "ultima": None})
+        g["veces"] += 1
+        g["cantidad"] += m.cantidad or 0
+        if m.precio_unitario:
+            g["precios"].append(m.precio_unitario)
+        g["empresas"].add(m.empresa)
+        if m.fecha and (g["ultima"] is None or m.fecha > g["ultima"]):
+            g["ultima"] = m.fecha
+    salida = []
+    for g in grupos.values():
+        precios = g.pop("precios")
+        salida.append({**g, "empresas": sorted(g["empresas"]), "ultima": g["ultima"].isoformat() if g["ultima"] else None,
+                       "precio_min": min(precios) if precios else None, "precio_max": max(precios) if precios else None,
+                       "precio_prom": sum(precios) / len(precios) if precios else None,
+                       "rubro": rubro_de_producto(g["descripcion"])})
+    salida.sort(key=lambda x: (-x["veces"], x["descripcion"]))
+    return salida

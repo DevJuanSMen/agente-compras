@@ -121,6 +121,19 @@ CONFIG_INICIAL: dict = {
         "factura_prefijo": "FC-1-",
         "factura_siguiente": 1,
     },
+    # Segunda razon social: mismos usuarios, clases y proveedores; requerimientos,
+    # ordenes y consecutivos aparte. Lo que quede vacio se toma de "empresa".
+    "empresas": {
+        "uparsistemas": {"nombre": "UPARSISTEMAS SAS", "nit": ""},
+    },
+    "consecutivos_uparsistemas": {
+        "requerimiento_prefijo": "REQ2-2026-",
+        "requerimiento_siguiente": 1,
+        "orden_prefijo": "OC-2-",
+        "orden_siguiente": 1,
+        "factura_prefijo": "FC-2-",
+        "factura_siguiente": 1,
+    },
     "estudio": {
         "fuentes_por_defecto": [],
         "auto_fuentes": True,
