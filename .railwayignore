@@ -9,3 +9,6 @@ frontend/dist/
 legacy/
 backend/datos/
 scripts/
+.venv/
+venv/
+**/.venv/
