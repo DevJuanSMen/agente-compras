@@ -32,9 +32,11 @@ def _nada(_: str) -> None:
 class MaterialExtraido(BaseModel):
     descripcion: str = Field(description="Nombre del material como se compraria en una tienda")
     especificaciones: str = Field("", description="Referencia, medida, norma, marca o presentacion")
-    unidad: str = Field("UND", description="UND, LITRO, GALON, KG, METRO, PAR, CAJA, PAQ, ROLLO, KIT...")
+    unidad: str = Field("UND", description="Unidad EXACTA del documento: G, KG, ML, LITRO, CM, METRO, "
+                                           "UND, GALON, PAR, CAJA, PAQ, ROLLO, KIT. No la cambies por otra.")
     por_estudiante: Optional[float] = Field(
-        None, description="Cantidad que consume UN estudiante en el curso. null si el documento no lo permite saber")
+        None, description="Cantidad EXACTA que consume UN estudiante (en cocina, un plato = un estudiante), "
+                          "con la misma unidad y el mismo numero del documento. null si el documento no lo dice")
     cantidad_documento: Optional[float] = Field(None, description="Cantidad tal como aparece en el documento")
     base_documento: Literal["estudiante", "grupo", "curso", "desconocida"] = Field(
         "desconocida", description="A que se refiere la cantidad del documento")
@@ -87,6 +89,18 @@ class CompraHistorica(BaseModel):
 
 class HistoricoExtraido(BaseModel):
     compras: List[CompraHistorica] = Field(default_factory=list)
+
+
+class PresentacionItem(BaseModel):
+    producto: str = Field(description="Nombre del producto, como se compra (ej: 'Aceite de oliva')")
+    etiqueta: str = Field("", description="Tipo de empaque: Frasco, Bolsa, Botella, Caja, Paquete, Galon...")
+    contenido: Optional[float] = Field(None, description="Cuanto trae el empaque, solo el numero (500, 1, 100)")
+    unidad: str = Field("", description="Unidad del contenido tal como aparece: G, KG, ML, LITRO, CM, METRO, UND")
+    precio: Optional[float] = Field(None, description="Precio del empaque en pesos, sin separadores de miles. null si no hay")
+
+
+class PresentacionesExtraidas(BaseModel):
+    presentaciones: List[PresentacionItem] = Field(default_factory=list)
 
 
 # ---------------------------------------------------------------------------
@@ -169,16 +183,21 @@ def _celda(c) -> str:
 # Extraccion con IA
 # ---------------------------------------------------------------------------
 SISTEMA_GUIA = """Eres el asistente de compras de UPARSISTEM, una institucion tecnica de Valledupar (Colombia).
-Te entregan la guia o plan de una clase practica. Extrae TODOS los materiales, insumos y elementos que la clase
-necesita comprar. Reglas:
-- Expresa la cantidad POR ESTUDIANTE para todo el curso (todas las practicas de la guia sumadas).
-  Si la guia dice "por grupo de 4", divide entre 4. Si da el total del curso y el numero de estudiantes, divide.
-  Si la guia no da ninguna cantidad, deja por_estudiante en null: NO inventes.
-- Las herramientas y equipos que se reutilizan (gato hidraulico, multimetro, llaves) van con consumible=false.
-- Los elementos de proteccion personal desechables (guantes de nitrilo, tapabocas) SI son consumibles.
-- Describe cada material como se buscaria en una tienda colombiana (ej: "Refrigerante para radiador verde 1 galon").
+Te entregan la guia o plan de una clase practica (una receta de cocina, un laboratorio, un taller). Extrae TODOS
+los materiales, insumos e ingredientes que la clase necesita. Reglas:
+- Copia la cantidad y la unidad EXACTAS como aparecen en el documento; NO las conviertas a presentaciones de tienda.
+  Si la guia dice "15 ml", usa 15 y unidad ML. Si dice "2 g", usa 2 y unidad G. Si dice "40 cm", usa 40 y unidad CM.
+  Si dice "1 galon", usa 1 y unidad GALON. NUNCA reemplaces gramos, mililitros o centimetros por "1 unidad":
+  esa cantidad exacta es la que luego se multiplica por el numero de estudiantes.
+- La cantidad es POR ESTUDIANTE. En cocina cada estudiante prepara su propio plato: una receta "para 1 plato"
+  es la cantidad por estudiante. Si la guia da la cantidad por grupo ("para 4"), divide entre 4. Si da el total
+  del curso y el numero de estudiantes, divide. Si la guia no da ninguna cantidad, deja por_estudiante en null.
+- Las herramientas y equipos que se reutilizan (gato hidraulico, multimetro, ollas, cuchillos) van con
+  consumible=false. Los insumos que se gastan (ingredientes, reactivos, guantes desechables, papel aluminio,
+  vinipel) SI son consumibles.
+- Describe cada material como se buscaria en una tienda colombiana, pero conserva la unidad de la receta.
 - Une duplicados: si un material aparece en varias practicas, suma las cantidades en una sola linea.
-- Unidades en mayusculas y en espanol: UND, LITRO, GALON, KG, METRO, PAR, CAJA, PAQ, ROLLO, KIT, JUEGO."""
+- Unidades en mayusculas: G, KG, ML, LITRO, CM, METRO, UND, GALON, PAR, CAJA, PAQ, ROLLO, KIT, JUEGO."""
 
 SISTEMA_REQUERIMIENTO = """Eres el asistente de compras de UPARSISTEM (Valledupar, Colombia). Te entregan un
 requerimiento de compra (formato de la institucion, una lista, un correo o una cotizacion). Extrae los datos del
@@ -193,6 +212,17 @@ proveedor, precio unitario, cantidad, fecha y para que programa o clase fue si a
 - El precio unitario en pesos colombianos como numero (sin $, sin puntos de miles).
 - Si la orden tiene un solo proveedor, repitelo en cada linea.
 - No inventes datos: deja vacio o null lo que no aparezca."""
+
+SISTEMA_PRESENTACIONES = """Eres el asistente de compras de UPARSISTEM (Valledupar, Colombia). Te entregan una
+lista de precios o catalogo de un proveedor. Extrae CADA producto con la presentacion (empaque) en que se vende y
+su precio. Reglas:
+- `producto`: el nombre del producto sin el tamano (ej: "Aceite de oliva", no "Aceite de oliva x 500 ml").
+- `etiqueta`: el tipo de empaque si aparece (Frasco, Botella, Bolsa, Caja, Paquete, Galon, Lata, Bandeja). Vacio si no.
+- `contenido` y `unidad`: cuanto trae el empaque, como aparece. "500 g" -> contenido 500, unidad G. "1 L" -> 1, LITRO.
+  "x 12 und" -> 12, UND. Si no dice el tamano, deja contenido en null.
+- `precio`: el precio del empaque en pesos, solo el numero (sin $, sin puntos de miles). null si no hay precio.
+- Un mismo producto puede tener varias presentaciones: una linea por cada una.
+- No inventes datos: deja null o vacio lo que el documento no diga."""
 
 
 def _recortar(texto: str) -> str:
@@ -212,7 +242,6 @@ def _pdf_con_gemini(datos: bytes, sistema: str, pedido: str, esquema: type[BaseM
     clave = config.clave_de("gemini")
     if not clave:
         raise RuntimeError("El PDF parece escaneado (no tiene texto) y para leerlo hace falta GEMINI_API_KEY.")
-    progreso("El PDF no tiene texto seleccionable: se lee como imagen con Gemini")
     cliente = genai.Client(api_key=clave)
     instruccion = (f"{sistema}\n\nResponde SOLO con json que cumpla este JSON Schema:\n"
                    f"{json.dumps(esquema.model_json_schema(), ensure_ascii=False)}")
@@ -230,6 +259,7 @@ def _extraer(datos: bytes, nombre: str, sistema: str, pedido: str, esquema: type
     texto = texto_de_archivo(datos, nombre)
     util = re.sub(r"--- (Pagina|Hoja) [^\n]* ---|\s", "", texto)
     if extension(nombre) == ".pdf" and len(util) < MIN_TEXTO_UTIL:
+        progreso("El PDF no tiene texto seleccionable: se lee como imagen con Gemini")
         return _pdf_con_gemini(datos, sistema, pedido, esquema, progreso), texto
     llm = llm or CadenaLLM()
     if not llm.hay_modelo:
@@ -240,10 +270,27 @@ def _extraer(datos: bytes, nombre: str, sistema: str, pedido: str, esquema: type
     return salida, texto
 
 
+def _con_cantidad(guia: GuiaExtraida) -> int:
+    return sum(1 for m in guia.materiales if m.por_estudiante or m.cantidad_documento)
+
+
 def leer_guia(datos: bytes, nombre: str, *, clase: str = "", llm: CadenaLLM | None = None,
               progreso: Progreso = _nada) -> tuple[GuiaExtraida, str]:
     pedido = "Extrae los materiales de esta guia de clase" + (f" ({clase})" if clase else "") + "."
     guia, texto = _extraer(datos, nombre, SISTEMA_GUIA, pedido, GuiaExtraida, llm, progreso)
+    # Muchas guias traen la tabla de cantidades como imagen (una ficha de la receta):
+    # el texto lista los materiales pero sin cantidades. Si quedaron materiales sin
+    # cantidad, se relee el PDF como imagen con Gemini, que si ve la tabla.
+    faltan = sum(1 for m in guia.materiales if not m.por_estudiante and not m.cantidad_documento)
+    if (extension(nombre) == ".pdf" and guia.materiales and faltan >= 0.5 * len(guia.materiales)
+            and config.clave_de("gemini")):
+        try:
+            progreso("La guía trae las cantidades en una imagen: se relee el PDF con Gemini")
+            visual = _pdf_con_gemini(datos, SISTEMA_GUIA, pedido, GuiaExtraida, progreso)
+            if _con_cantidad(visual) > _con_cantidad(guia):
+                guia = visual
+        except Exception:
+            pass  # si falla la relectura visual, se conserva lo leido del texto
     for m in guia.materiales:
         m.unidad = (m.unidad or "UND").upper().strip()[:30]
         if m.por_estudiante is None and m.cantidad_documento:
@@ -294,6 +341,21 @@ def leer_historico(datos: bytes, nombre: str, *, llm: CadenaLLM | None = None,
     r, _ = _extraer(datos, nombre, SISTEMA_HISTORICO, "Extrae las compras de este documento.",
                     HistoricoExtraido, llm, progreso)
     return r.compras
+
+
+def leer_presentaciones(datos: bytes, nombre: str, *, llm: CadenaLLM | None = None,
+                        progreso: Progreso = _nada) -> list[PresentacionItem]:
+    """Lista de precios / catalogo de proveedor -> presentaciones por producto."""
+    r, _ = _extraer(datos, nombre, SISTEMA_PRESENTACIONES, "Extrae las presentaciones y precios.",
+                    PresentacionesExtraidas, llm, progreso)
+    salida = []
+    for p in r.presentaciones:
+        if not p.producto.strip():
+            continue
+        p.unidad = (p.unidad or "").upper().strip()[:20]
+        p.etiqueta = p.etiqueta.strip()[:120]
+        salida.append(p)
+    return salida
 
 
 _COLUMNAS = {

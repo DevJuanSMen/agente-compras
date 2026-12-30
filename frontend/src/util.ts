@@ -53,6 +53,8 @@ export const COLOR_ESTADO: Record<string, string> = {
   pendiente_pago: 'bg-amber-50 text-amber-800 ring-amber-200',
   preparando: 'bg-slate-100 text-slate-700 ring-slate-200',
   conversando: 'bg-sky-50 text-sky-800 ring-sky-200',
+  en_validacion: 'bg-sky-50 text-sky-800 ring-sky-200',
+  validado: 'bg-violet-50 text-violet-800 ring-violet-200',
   confirmado: 'bg-violet-50 text-violet-800 ring-violet-200',
   en_compra: 'bg-marca-50 text-marca-800 ring-marca-200',
 }
@@ -96,6 +98,14 @@ export const TEXTO_ACCION: Record<string, string> = {
   agente_necesita_ayuda: 'El agente pidió ayuda',
   conversacion_iniciada: 'Le escribió al profesor',
   cancelado_por_profesor: 'El profesor canceló',
+  propuesta_preparada: 'Preparó la propuesta de materiales',
+  propuesta_editada: 'Ajustó la propuesta de materiales',
+  validacion_enviada: 'Envió la propuesta al docente',
+  validacion_ok: 'El docente dio el visto bueno',
+  sin_materiales: 'La propuesta quedó sin materiales',
+  programa_creado: 'Creó un programa',
+  asignatura_creada: 'Creó una asignatura',
+  docente_creado: 'Registró un docente',
   guia_leida: 'Leyó la guía de clase',
   materiales_editados: 'Editó los materiales',
   importacion: 'Importó histórico de compras',
@@ -104,13 +114,15 @@ export const TEXTO_ACCION: Record<string, string> = {
 }
 
 export const NOMBRE_ROL: Record<string, string> = {
-  solicitante: 'Solicitante / docente',
+  solicitante: 'Solicitante',
+  revisor: 'Revisor académico',
   financiera: 'Financiera',
   admin: 'Administrador',
 }
 
 export const TEXTO_METODO: Record<string, string> = {
   manual: 'Cotización formal',
+  acordado: 'Precio acordado',
   api_tienda: 'Catálogo de la tienda',
   marcado_estructurado: 'Ficha de producto',
   navegador: 'Navegador',
@@ -125,6 +137,8 @@ export function unidad(u: string, n = 2): string {
     galon: ['galón', 'galones'], litro: ['litro', 'litros'], und: ['unidad', 'unidades'], par: ['par', 'pares'],
     kg: ['kg', 'kg'], metro: ['metro', 'metros'], caja: ['caja', 'cajas'], paq: ['paquete', 'paquetes'],
     rollo: ['rollo', 'rollos'], kit: ['kit', 'kits'], juego: ['juego', 'juegos'], resma: ['resma', 'resmas'],
+    g: ['g', 'g'], ml: ['ml', 'ml'], cm: ['cm', 'cm'], lb: ['lb', 'lb'], bolsa: ['bolsa', 'bolsas'],
+    frasco: ['frasco', 'frascos'], botella: ['botella', 'botellas'], bandeja: ['bandeja', 'bandejas'], lata: ['lata', 'latas'],
   }
   const m = mapa[t]
   return m ? (n === 1 ? m[0] : m[1]) : t

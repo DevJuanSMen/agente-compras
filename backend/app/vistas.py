@@ -20,6 +20,9 @@ def usuario_dict(u: Usuario | None) -> dict | None:
 
 
 def puede_ver(u: Usuario, req: Requerimiento) -> bool:
+    # El revisor academico ve (solo lectura) los requerimientos de clase.
+    if req.origen == "clase" and u.tiene("revisor"):
+        return True
     return req.solicitante_id == u.id or u.tiene("financiera")
 
 
@@ -52,6 +55,9 @@ def req_resumen(req: Requerimiento) -> dict:
         "fecha_requerida": req.fecha_requerida.isoformat() if req.fecha_requerida else None,
         "n_items": len(req.items), "creado_en": req.creado_en.isoformat(),
         "origen": req.origen, "curso_id": req.curso_id, "documento": req.documento,
+        "programa_id": req.programa_id, "asignatura_id": req.asignatura_id,
+        "programa": req.programa_academico.nombre if req.programa_academico else None,
+        "asignatura": req.asignatura.nombre if req.asignatura else None,
         "actualizado_en": req.actualizado_en.isoformat() if req.actualizado_en else None,
         "estudio": {"estado": estudio.estado, "progreso": estudio.progreso, "paso": estudio.paso,
                     "version": estudio.version} if estudio else None,
@@ -65,7 +71,10 @@ def item_dict(i) -> dict:
             "marca_preferida": i.marca_preferida, "acepta_equivalentes": i.acepta_equivalentes,
             "observaciones": i.observaciones, "imagen": i.imagen, "seleccion": i.seleccion,
             "excluido": i.excluido, "memoria": i.memoria, "pendiente": bool(i.pendiente),
-            "recompra_linea_id": i.recompra_linea_id}
+            "recompra_linea_id": i.recompra_linea_id,
+            "no_cotizar": bool(i.no_cotizar), "precio_acordado": i.precio_acordado,
+            "proveedor_acordado_id": i.proveedor_acordado_id,
+            "proveedor_acordado_nombre": i.proveedor_acordado_nombre}
 
 
 def eventos(db: Session, entidad: str, entidad_id: int) -> list[dict]:

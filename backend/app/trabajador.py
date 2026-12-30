@@ -83,7 +83,8 @@ class Trabajador(threading.Thread):
         with sesion() as db:
             e = db.get(EstudioMercado, estudio_id)
             req = e.requerimiento
-            items = [i for i in req.items if not i.excluido and (not e.items_ids or i.id in e.items_ids)]
+            items = [i for i in req.items if not i.excluido and not i.no_cotizar
+                     and (not e.items_ids or i.id in e.items_ids)]
             cfg = servicios.config(db, "estudio")
             opciones = OpcionesEstudio(
                 fuentes=list(req.fuentes or []) or list(cfg.get("fuentes_por_defecto") or []),
@@ -127,6 +128,12 @@ class Trabajador(threading.Thread):
             if not llm.hay_modelo:
                 bitacora("Aviso: no hay clave de IA configurada; se usa clasificacion basica")
             for n, (item_id, sol) in enumerate(solicitudes):
+                with sesion() as db:  # el usuario pudo cancelar el requerimiento
+                    actual = db.get(EstudioMercado, estudio_id)
+                    if actual is None or actual.estado == "cancelado":
+                        bitacora("Estudio cancelado por el usuario; se detiene")
+                        bitacora.cerrar()
+                        return
                 bitacora.item(n, sol.descripcion)
                 sug = sugerencias.get(item_id)
                 if sug:
@@ -177,6 +184,8 @@ class Trabajador(threading.Thread):
                   error: str | None) -> None:
         with sesion() as db:
             e = db.get(EstudioMercado, estudio_id)
+            if e is None or e.estado == "cancelado":
+                return  # cancelado por el usuario: no se sobreescribe el estado
             req = db.get(Requerimiento, req_id)
             anterior = next((x for x in reversed(req.estudios)
                              if x.id != e.id and x.estado == "listo"), None)

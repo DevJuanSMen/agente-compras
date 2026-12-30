@@ -1,7 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
 import {
-  BookOpenCheck, Brain, Building2, ClipboardList, History, LayoutDashboard, LogOut, Menu, Moon, Receipt, Settings,
-  ShoppingCart, Sun, UserRound, Users, X,
+  BarChart3, BookOpenCheck, Boxes, Brain, Building2, ClipboardCheck, ClipboardList, Contact, GraduationCap, History,
+  LayoutDashboard, LogOut, Menu, Moon, Receipt, Settings, ShoppingCart, Sun, UserRound, Users, X,
 } from 'lucide-react'
 import { useState, type ReactNode } from 'react'
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
@@ -20,9 +20,18 @@ const GRUPOS: Grupo[] = [
   {
     titulo: 'Agente', enlaces: [
       { a: '/', texto: 'Inicio', icono: <LayoutDashboard className="size-[18px]" /> },
-      { a: '/clases', texto: 'Clases', icono: <BookOpenCheck className="size-[18px]" /> },
       { a: '/requerimientos', texto: 'Requerimientos', icono: <ClipboardList className="size-[18px]" /> },
+      { a: '/reportes', texto: 'Reportes', icono: <BarChart3 className="size-[18px]" />, roles: ['financiera', 'revisor'] },
       { a: '/memoria', texto: 'Memoria del agente', icono: <Brain className="size-[18px]" />, roles: ['financiera'] },
+    ],
+  },
+  {
+    titulo: 'Académico', enlaces: [
+      { a: '/clases', texto: 'Clases', icono: <BookOpenCheck className="size-[18px]" />, roles: ['financiera', 'revisor'] },
+      { a: '/validaciones', texto: 'Validaciones', icono: <ClipboardCheck className="size-[18px]" />, roles: ['financiera', 'revisor'] },
+      { a: '/academico', texto: 'Programas y asignaturas', icono: <GraduationCap className="size-[18px]" />, roles: ['financiera', 'revisor'] },
+      { a: '/docentes', texto: 'Docentes', icono: <Contact className="size-[18px]" />, roles: ['financiera', 'revisor'] },
+      { a: '/catalogo', texto: 'Catálogo e inventario', icono: <Boxes className="size-[18px]" />, roles: ['financiera', 'revisor'] },
     ],
   },
   {

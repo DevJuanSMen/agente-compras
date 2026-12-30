@@ -39,7 +39,19 @@ def catalogos(_: Usuario = Depends(usuario_actual), db: Session = Depends(obtene
         "flujo": servicios.config(db, "flujo"), "academico": servicios.config(db, "academico"),
         "retenciones": retenciones.catalogo(db), "tipos_retencion": retenciones.TIPOS,
         "iva_defecto_pct": servicios.config(db, "impuestos").get("iva_defecto_pct", 19),
+        "programas": _programas_catalogo(db),
     }
+
+
+def _programas_catalogo(db: Session) -> list[dict]:
+    """Programas y asignaturas activos para los selectores (requerimiento, clase)."""
+    from ..modelos import Asignatura, Programa
+
+    salida = []
+    for p in db.scalars(select(Programa).where(Programa.activo.is_(True)).order_by(Programa.nombre)):
+        salida.append({"id": p.id, "nombre": p.nombre,
+                       "asignaturas": [{"id": a.id, "nombre": a.nombre} for a in p.asignaturas if a.activa]})
+    return salida
 
 
 @router.get("/empresa")
@@ -218,16 +230,17 @@ def tablero(u: Usuario = Depends(usuario_actual), db: Session = Depends(obtener_
     from .clases import curso_dict
 
     ve_todo = u.tiene("financiera")
+    ve_clases = u.tiene("financiera", "revisor")  # el revisor academico ve las clases y sus cursos
     reqs = db.scalars(select(Requerimiento).where(Requerimiento.empresa == eid)).all()
     if not ve_todo:
-        reqs = [r for r in reqs if r.solicitante_id == u.id]
+        reqs = [r for r in reqs if r.solicitante_id == u.id or (ve_clases and r.origen == "clase")]
     ordenes = db.scalars(select(OrdenCompra).where(OrdenCompra.empresa == eid)
                          .order_by(OrdenCompra.creada_en.desc())).all()
     if not ve_todo:
         mios = {r.id for r in reqs}
         ordenes = [o for o in ordenes if o.requerimiento_id in mios]
     cursos = db.scalars(select(Curso).where(Curso.empresa == eid).order_by(Curso.actualizado_en.desc())).all()
-    if not ve_todo:
+    if not ve_clases:
         cursos = [c for c in cursos if c.clase.profesor_id == u.id]
 
     tareas: list[dict] = []
@@ -241,8 +254,11 @@ def tablero(u: Usuario = Depends(usuario_actual), db: Session = Depends(obtener_
         tarea("ayuda", "El agente necesita ayuda", [req_resumen(r) for r in reqs if r.estado == "estudio_listo"], "req")
         tarea("pagar", "Por pagar", [oc_resumen(o) for o in ordenes if o.por_pagar], "oc")
         tarea("recibir", "Por recibir", [oc_resumen(o) for o in ordenes if o.estado == "pagada"], "oc")
-    tarea("conversar", "Conversaciones esperando al profesor",
-          [curso_dict(c) for c in cursos if c.estado == "conversando"], "curso")
+    if ve_clases:
+        tarea("validados", "Validados por el docente (por aprobar)",
+              [curso_dict(c) for c in cursos if c.estado == "validado"], "curso")
+        tarea("validando", "En validación del docente",
+              [curso_dict(c) for c in cursos if c.estado in ("en_validacion", "conversando")], "curso")
     tarea("borradores", "Mis borradores", [req_resumen(r) for r in reqs if r.solicitante_id == u.id
                                            and r.estado in ("borrador", "rechazado")], "req")
 
@@ -288,7 +304,8 @@ def tablero(u: Usuario = Depends(usuario_actual), db: Session = Depends(obtener_
         "kpis": {
             "por_aprobar": len(pendientes), "por_aprobar_valor": sum(o.total_pagar for o in pendientes),
             "comprometido_mes": sum(o.total_pagar for o in aprobadas_mes), "ordenes_mes": len(aprobadas_mes),
-            "conversaciones": sum(1 for c in cursos if c.estado == "conversando"),
+            "validando": sum(1 for c in cursos if c.estado in ("en_validacion", "conversando")),
+            "validados": sum(1 for c in cursos if c.estado == "validado"),
             "cotizando": sum(1 for r in reqs if r.estado == "en_estudio"),
             "ahorro_estimado": ahorro, "items_cotizados": items_cotizados, "por_memoria": por_memoria,
             "duracion_media_estudio_s": sum(duraciones) / len(duraciones) if duraciones else None,

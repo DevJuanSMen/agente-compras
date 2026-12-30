@@ -119,6 +119,19 @@ class Oferta(BaseModel):
         return self.metodo in METODOS_CONFIABLES and self.precio is not None
 
 
+class PresentacionComun(BaseModel):
+    """Una presentacion encontrada en la pre-busqueda, agregada entre tiendas."""
+
+    dimension: str  # masa | volumen | longitud | conteo
+    contenido: float  # cuanto trae, en la unidad base (g / ml / cm / und)
+    unidad: str  # G | ML | CM | UND
+    texto: str  # "500 ml"
+    veces: int = 1  # en cuantas ofertas aparecio
+    tiendas: List[str] = Field(default_factory=list)
+    precio_aprox: Optional[float] = None  # precio de un empaque de ese tamano
+    precio_unitario: Optional[float] = None  # por g / ml / cm / und
+
+
 class EstadoFuente(BaseModel):
     fuente: str
     nombre: str

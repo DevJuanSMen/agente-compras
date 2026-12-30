@@ -18,13 +18,17 @@ interface ItemForm {
   marca_preferida: string
   acepta_equivalentes: boolean
   observaciones: string
+  no_cotizar: boolean
+  precio_acordado: number | '' | null
+  proveedor_acordado_nombre: string
   archivo?: File | null
   imagen?: string
 }
 
 const itemVacio = (): ItemForm => ({
   cantidad: 1, unidad: 'UND', programa: '', descripcion: '', especificaciones: '', marca_preferida: '',
-  acepta_equivalentes: true, observaciones: '', archivo: null,
+  acepta_equivalentes: true, observaciones: '', no_cotizar: false, precio_acordado: '', proveedor_acordado_nombre: '',
+  archivo: null,
 })
 
 export function FormRequerimiento() {
@@ -41,6 +45,7 @@ export function FormRequerimiento() {
   const [cab, setCab] = useState({
     nombre_cargo: usuario ? `${usuario.nombre}${usuario.cargo ? ' - ' + usuario.cargo : ''}` : '',
     area: usuario?.area ?? '', destino: '', tipo: '', fecha_requerida: '', prioridad: 'normal', justificacion: '',
+    programa_id: '' as number | '', asignatura_id: '' as number | '',
   })
   const [items, setItems] = useState<ItemForm[]>([itemVacio()])
   const [fuentes, setFuentes] = useState<string[]>([])
@@ -81,8 +86,12 @@ export function FormRequerimiento() {
     setCab({
       nombre_cargo: existente.nombre_cargo, area: existente.area, destino: existente.destino, tipo: existente.tipo,
       fecha_requerida: existente.fecha_requerida ?? '', prioridad: existente.prioridad, justificacion: existente.justificacion,
+      programa_id: existente.programa_id ?? '', asignatura_id: existente.asignatura_id ?? '',
     })
-    setItems(existente.items.map((i) => ({ ...i, archivo: null })))
+    setItems(existente.items.map((i) => ({
+      ...i, archivo: null, precio_acordado: i.precio_acordado ?? '',
+      proveedor_acordado_nombre: i.proveedor_acordado_nombre ?? '',
+    })))
     setFuentes(existente.fuentes)
     setSitios(existente.sitios_extra)
   }, [existente])
@@ -107,12 +116,20 @@ export function FormRequerimiento() {
     if (!cab.destino.trim()) return setError('Indique el destino de la compra')
     if (!validos.length) return setError('Agregue al menos un elemento con descripción')
     if (validos.some((i) => !i.cantidad || Number(i.cantidad) <= 0)) return setError('Todas las cantidades deben ser mayores que cero')
+    if (validos.some((i) => i.no_cotizar && (!i.precio_acordado || Number(i.precio_acordado) <= 0)))
+      return setError('Los ítems sin cotización necesitan el precio acordado')
+    if (validos.some((i) => i.no_cotizar && !i.proveedor_acordado_nombre.trim()))
+      return setError('Los ítems sin cotización necesitan el proveedor acordado')
     setGuardando(enviar ? 'enviar' : 'borrador')
     try {
       const cuerpo = {
-        ...cab, fecha_requerida: cab.fecha_requerida || null, fuentes, sitios_extra: sitioNuevo.trim() ? [...sitios, sitioNuevo.trim()] : sitios,
+        ...cab, programa_id: cab.programa_id || null, asignatura_id: cab.asignatura_id || null,
+        fecha_requerida: cab.fecha_requerida || null, fuentes, sitios_extra: sitioNuevo.trim() ? [...sitios, sitioNuevo.trim()] : sitios,
         proveedores_sugeridos: [], enviar: false, documento: documento?.ruta ?? '',
-        items: validos.map(({ archivo: _a, imagen: _i, ...resto }) => ({ ...resto, cantidad: Number(resto.cantidad) })),
+        items: validos.map(({ archivo: _a, imagen: _i, ...resto }) => ({
+          ...resto, cantidad: Number(resto.cantidad),
+          precio_acordado: resto.no_cotizar && resto.precio_acordado !== '' ? Number(resto.precio_acordado) : null,
+        })),
       }
       const req = await api<Requerimiento>(editando ? `/requerimientos/${id}` : '/requerimientos', {
         metodo: editando ? 'PUT' : 'POST', cuerpo,
@@ -181,6 +198,22 @@ export function FormRequerimiento() {
               <select className="entrada" value={cab.tipo} onChange={(e) => setCab({ ...cab, tipo: e.target.value })}>
                 <option value="">Seleccione…</option>
                 {cat?.tipos.map((t) => <option key={t}>{t}</option>)}
+              </select>
+            </Campo>
+            <Campo etiqueta="Programa / carrera" ayuda="Para el registro de gasto por programa">
+              <select className="entrada" value={cab.programa_id}
+                onChange={(e) => setCab({ ...cab, programa_id: e.target.value ? Number(e.target.value) : '', asignatura_id: '' })}>
+                <option value="">Sin programa</option>
+                {cat?.programas.map((p) => <option key={p.id} value={p.id}>{p.nombre}</option>)}
+              </select>
+            </Campo>
+            <Campo etiqueta="Asignatura">
+              <select className="entrada" value={cab.asignatura_id} disabled={!cab.programa_id}
+                onChange={(e) => setCab({ ...cab, asignatura_id: e.target.value ? Number(e.target.value) : '' })}>
+                <option value="">Sin asignatura</option>
+                {cat?.programas.find((p) => p.id === cab.programa_id)?.asignaturas.map((a) => (
+                  <option key={a.id} value={a.id}>{a.nombre}</option>
+                ))}
               </select>
             </Campo>
             <Campo etiqueta="Destino de la compra *" className="md:col-span-2">
@@ -255,6 +288,26 @@ export function FormRequerimiento() {
                       <span className="truncate">{it.archivo?.name ?? (it.imagen ? 'Cambiar imagen' : 'Adjuntar')}</span>
                       <input type="file" accept="image/*" className="hidden" onChange={(e) => cambiarItem(n, 'archivo', e.target.files?.[0] ?? null)} />
                     </label>
+                  </div>
+                  <div className="md:col-span-12 rounded-lg border border-slate-200 bg-white/70 p-2.5">
+                    <label className="flex items-center gap-2 text-sm font-medium text-slate-700">
+                      <input type="checkbox" className="size-4 accent-marca-600" checked={it.no_cotizar}
+                        onChange={(e) => cambiarItem(n, 'no_cotizar', e.target.checked)} />
+                      No cotizar — precio acordado en persona
+                      <span className="text-xs font-normal text-slate-500">(el agente no lo busca en la web; ej. transporte, mano de obra)</span>
+                    </label>
+                    {it.no_cotizar && (
+                      <div className="mt-2 grid gap-3 md:grid-cols-12">
+                        <Campo etiqueta="Precio acordado (unitario) *" className="md:col-span-4">
+                          <input type="number" min={0} step="any" className="entrada" value={it.precio_acordado ?? ''}
+                            onChange={(e) => cambiarItem(n, 'precio_acordado', e.target.value === '' ? '' : Number(e.target.value))} />
+                        </Campo>
+                        <Campo etiqueta="Proveedor acordado *" className="md:col-span-8">
+                          <input className="entrada" placeholder="Ej: Volquetas El Valle" value={it.proveedor_acordado_nombre}
+                            onChange={(e) => cambiarItem(n, 'proveedor_acordado_nombre', e.target.value)} />
+                        </Campo>
+                      </div>
+                    )}
                   </div>
                 </div>
               </div>

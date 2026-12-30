@@ -13,7 +13,7 @@ from . import fuentes as F
 from . import presentaciones as P
 from .modelos import (
     METODOS_CONFIABLES, EstadoFuente, Estadisticas, EstudioItem, ItemSolicitud, Oferta,
-    OpcionesEstudio, Plan, Verificacion,
+    OpcionesEstudio, Plan, PresentacionComun, Verificacion,
 )
 from .prompts import (
     SISTEMA_CLASIFICAR, SISTEMA_PLAN, SISTEMA_RESUMEN, Clasificaciones, Resumen,
@@ -99,6 +99,67 @@ def estudiar_item(
     resultado.duracion_s = round(time.monotonic() - inicio, 1)
     progreso(f"Linea lista en {resultado.duracion_s:.0f} s")
     return resultado
+
+
+_BASE_DIM = {"masa": "G", "volumen": "ML", "longitud": "CM"}
+
+
+def buscar_presentaciones(
+    item: ItemSolicitud,
+    opciones: OpcionesEstudio | None = None,
+    *,
+    llm: CadenaLLM | None = None,
+    progreso: Progreso = _nada,
+    max_presentaciones: int = 8,
+) -> tuple[list[PresentacionComun], list[EstadoFuente]]:
+    """Pre-busqueda ligera: SOLO las presentaciones (empaques) en que se vende el
+    producto. Reutiliza plan -> buscar -> clasificar, pero NO verifica con navegador
+    ni puntua ni resume. Agrega las presentaciones distintas que aparecen, con su
+    frecuencia y un precio aproximado por unidad. Pensada para decidir que empaque
+    conviene (ej: 1 botella de 1 L en vez de 10 de 100 ml)."""
+    opciones = opciones or OpcionesEstudio()
+    opciones.usar_navegador = False  # nada de navegador en la pre-busqueda
+    llm = llm or CadenaLLM()
+
+    plan = _planificar(item, opciones, llm, progreso)
+    elegidas = _elegir_fuentes(plan, opciones, progreso)
+    for f in elegidas:  # asegurar que ninguna fuente abra el navegador al buscar
+        if hasattr(f, "usar_navegador"):
+            f.usar_navegador = False
+    progreso("Buscando presentaciones en: " + ", ".join(f.nombre for f in elegidas))
+    ofertas, estados = _buscar(elegidas, plan, opciones, progreso)
+    if not ofertas:
+        return [], estados
+    progreso("Revisando que productos corresponden...")
+    _clasificar(item, plan, ofertas, llm, progreso)
+
+    grupos: dict[tuple, dict] = {}
+    for o in ofertas:
+        if o.relevancia not in ("exacto", "equivalente"):
+            continue
+        p = P.leer(o.titulo, o.medida_tienda)
+        if not p.dimension or p.medida <= 0:
+            continue
+        clave = (p.dimension, round(p.medida, 3))
+        g = grupos.setdefault(clave, {"dimension": p.dimension, "contenido": round(p.medida, 3),
+                                      "unidad": _BASE_DIM.get(p.dimension, "UND"),
+                                      "texto": p.medida_texto, "tiendas": set(), "precios": []})
+        if o.tienda:
+            g["tiendas"].add(o.tienda)
+        if o.precio and p.total > 0:
+            g["precios"].append(o.precio / p.total)  # precio por unidad base
+
+    salida = []
+    for g in grupos.values():
+        pu = statistics.median(g["precios"]) if g["precios"] else None
+        salida.append(PresentacionComun(
+            dimension=g["dimension"], contenido=g["contenido"], unidad=g["unidad"], texto=g["texto"],
+            veces=len(g["tiendas"]) or 1, tiendas=sorted(g["tiendas"]),
+            precio_unitario=round(pu, 4) if pu else None,
+            precio_aprox=round(pu * g["contenido"]) if pu else None))
+    salida.sort(key=lambda x: (-x.veces, x.contenido))
+    progreso(f"{len(salida)} presentaciones distintas encontradas")
+    return salida[:max_presentaciones], estados
 
 
 # ---------------------------------------------------------------------------

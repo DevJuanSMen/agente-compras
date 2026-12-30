@@ -1,4 +1,4 @@
-export type Rol = 'solicitante' | 'financiera' | 'admin'
+export type Rol = 'solicitante' | 'revisor' | 'financiera' | 'admin'
 
 export interface Usuario {
   id: number
@@ -37,6 +37,45 @@ export interface Catalogos {
   retenciones: ConceptoRetencion[]
   tipos_retencion: Record<TipoRetencion, string>
   iva_defecto_pct: number
+  programas: ProgramaCatalogo[]
+}
+
+/** Programa con sus asignaturas, para los selectores (catálogos). */
+export interface ProgramaCatalogo {
+  id: number
+  nombre: string
+  asignaturas: { id: number; nombre: string }[]
+}
+
+export interface Programa {
+  id: number
+  nombre: string
+  codigo: string
+  activo: boolean
+  notas: string
+  n_asignaturas: number
+  asignaturas: Asignatura[]
+}
+
+export interface Asignatura {
+  id: number
+  programa_id: number
+  nombre: string
+  codigo: string
+  activa: boolean
+  n_clases?: number
+}
+
+export interface Docente {
+  id: number
+  nombre: string
+  email: string
+  telefono: string
+  whatsapp: string
+  programa_id: number | null
+  programa: string | null
+  activo: boolean
+  notas: string
 }
 
 export type TipoRetencion = 'renta' | 'iva' | 'ica' | 'otra'
@@ -88,6 +127,10 @@ export interface Item {
   memoria: Sugerencia | null
   pendiente: boolean
   recompra_linea_id: number | null
+  no_cotizar: boolean
+  precio_acordado: number | null
+  proveedor_acordado_id: number | null
+  proveedor_acordado_nombre: string
 }
 
 export interface Sugerencia {
@@ -136,6 +179,10 @@ export interface RequerimientoResumen {
   origen: 'manual' | 'clase' | 'recompra'
   curso_id: number | null
   documento: string
+  programa_id: number | null
+  asignatura_id: number | null
+  programa: string | null
+  asignatura: string | null
 }
 
 export interface Evento {
@@ -472,6 +519,10 @@ export interface Material {
   unidad: string
   por_estudiante: number
   proporcion?: number
+  empaque?: number
+  empaque_nombre?: string
+  reserva?: number
+  producto_id?: number | null
   ultima_cantidad?: number | null
   ultimos_estudiantes?: number | null
   actividad: string
@@ -489,6 +540,82 @@ export interface LineaPropuesta {
   ajustado: boolean
   aprendido?: boolean
   nuevo?: boolean
+  empaque?: number
+  empaque_nombre?: string
+  unidad_receta?: string
+  necesario?: number
+  reserva?: number
+  sobrante?: number
+  mezcla?: { nombre: string; contenido: number; packs: number; precio: number }[] | null
+  costo?: number | null
+}
+
+export interface PlanCompra {
+  necesario: number
+  reserva: number
+  falta: number
+  empaque: number
+  empaque_nombre: string
+  empaques: number | null
+  cantidad: number
+  adquirido: number
+  sobrante: number
+  unidad_receta: string
+}
+
+export interface FilaCalculadora {
+  id: number
+  descripcion: string
+  unidad: string
+  empaque: number
+  empaque_nombre: string
+  plan: PlanCompra
+  decision: string
+}
+
+export interface Calculadora {
+  estudiantes: number
+  materiales: FilaCalculadora[]
+}
+
+export interface Presentacion {
+  id: number
+  nombre: string
+  contenido: number
+  unidad: string
+  precio: number | null
+  precio_unitario: number | null
+  origen: 'manual' | 'archivo' | 'web'
+  fuente: string
+  veces: number
+}
+
+export interface ProductoMaterial {
+  id: number
+  clase_id: number
+  clase: string
+  descripcion: string
+  unidad: string
+  reserva: number
+  empaque: number
+  empaque_nombre: string
+  producto_id?: number | null
+}
+
+export interface Producto {
+  id: number
+  nombre: string
+  dimension: string
+  unidad: string
+  notas: string
+  busqueda_estado: '' | 'buscando' | 'listo' | 'error'
+  presentaciones: Presentacion[]
+  materiales: ProductoMaterial[]
+}
+
+export interface PresentacionMaterial {
+  producto: { id: number; nombre: string; unidad: string } | null
+  presentaciones: Presentacion[]
 }
 
 export interface Mensaje {
@@ -500,6 +627,25 @@ export interface Mensaje {
   creado_en: string
 }
 
+export type EstadoCurso = 'preparando' | 'en_validacion' | 'validado' | 'aprobado' | 'en_compra' | 'cancelado' | 'conversando'
+
+export interface ComentarioValidacion {
+  de: 'docente' | 'revisor'
+  tipo: 'agregar' | 'quitar' | 'nota'
+  texto: string
+  en: string
+}
+
+export interface ValidacionResumen {
+  id: number
+  estado: 'enviada' | 'comentada' | 'ok' | 'cerrada'
+  token: string
+  docente_id: number | null
+  docente: string | null
+  comentarios: ComentarioValidacion[]
+  ok_en: string | null
+}
+
 export interface Curso {
   id: number
   clase_id: number
@@ -507,15 +653,15 @@ export interface Curso {
   programa: string
   periodo: string
   estudiantes: number
-  estado: 'preparando' | 'conversando' | 'confirmado' | 'en_compra' | 'cancelado'
+  estado: EstadoCurso
   estado_texto: string
   propuesta: LineaPropuesta[]
   requerimiento_id: number | null
   canal: string
-  profesor: string | null
+  docente: string | null
+  validacion: ValidacionResumen | null
   creado_en: string
   actualizado_en: string | null
-  ultimo_mensaje: Mensaje | null
   mensajes?: Mensaje[]
 }
 
@@ -527,10 +673,63 @@ export interface ClaseResumen {
   activa: boolean
   profesor_id: number | null
   profesor: string | null
+  asignatura_id: number | null
+  asignatura: string | null
+  programa_id: number | null
+  programa_nombre: string | null
+  docente_id: number | null
+  docente: string | null
   n_materiales: number
   n_guias: number
   curso_actual: Curso | null
   semestres: number
+}
+
+export interface GastoClase {
+  total: number
+  estudiantes: number
+  por_estudiante: number | null
+  semestres_con_compra: number
+}
+
+/** Lo que ve el docente al abrir el enlace de validación. */
+export interface VistaValidacion {
+  empresa: string
+  clase: string
+  programa: string | null
+  asignatura: string | null
+  periodo: string
+  estudiantes: number
+  estado: 'enviada' | 'comentada' | 'ok' | 'cerrada'
+  docente: string | null
+  materiales: { descripcion: string; cantidad: number; unidad: string; especificaciones: string }[]
+  comentarios: ComentarioValidacion[]
+}
+
+export interface FilaGasto {
+  id: number | string | null
+  nombre: string
+  total: number
+  ordenes: number
+}
+
+export interface Reportes {
+  periodo: string | null
+  kpis: {
+    gasto_total: number
+    ordenes: number
+    programas: number
+    clases_con_gasto: number
+    proveedores: number
+    memoria: number
+  }
+  por_programa: FilaGasto[]
+  por_asignatura: FilaGasto[]
+  por_clase: FilaGasto[]
+  por_proveedor: FilaGasto[]
+  por_tipo: FilaGasto[]
+  por_mes: { mes: string; total: number; ordenes: number }[]
+  validaciones: { en_validacion: number; validado: number; preparando: number }
 }
 
 export interface Guia {
@@ -547,6 +746,7 @@ export interface Clase extends ClaseResumen {
   guias: Guia[]
   materiales: Material[]
   cursos: Curso[]
+  gasto?: GastoClase
 }
 
 export interface InformeGuia {

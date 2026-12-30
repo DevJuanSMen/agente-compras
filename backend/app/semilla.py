@@ -12,12 +12,14 @@ from .seguridad import hashear
 
 log = logging.getLogger("compras.semilla")
 
-# Cuentas iniciales. v2: solo dos roles de trabajo (quien pide y quien aprueba
-# el dinero); el resto lo hace el agente. Todas deben cambiar la clave en el
-# primer ingreso.
+# Cuentas iniciales. v2.1: solicitante (compras administrativas), revisor academico
+# (valida las clases con los docentes) y financiera (aprueba el dinero); el resto lo
+# hace el agente. Todas deben cambiar la clave en el primer ingreso.
 USUARIOS_INICIALES = [
     ("Administrador del sistema", "admin@uparsistem.edu.co", "Administrador", "Sistemas", ["admin"]),
-    ("Docente de prueba", "docente@uparsistem.edu.co", "Docente", "Sede principal - Académica", ["solicitante"]),
+    ("Solicitante", "solicitante@uparsistem.edu.co", "Solicitante", "Administrativo", ["solicitante"]),
+    ("Revisor académico", "revisor@uparsistem.edu.co", "Revisor académico", "Sede principal - Académica",
+     ["revisor"]),
     ("Financiera", "financiera@uparsistem.edu.co", "Dirección financiera", "Gerencia", ["financiera"]),
 ]
 EMAIL_AGENTE = "agente@sistema.local"
@@ -117,10 +119,25 @@ def sembrar(db: Session) -> None:
         if p.identificacion and not _es_identificacion(p.identificacion):
             p.activo = False  # se desactiva, no se borra
             log.info("Proveedor desactivado (fila basura del listado): %s", p.nombre)
+    completar_tipos_necesidad(db)
     corregidos = corregir_enlaces(db)
     if corregidos:
         log.info("Enlaces de tienda corregidos: %s registros", corregidos)
     db.commit()
+
+
+def completar_tipos_necesidad(db: Session) -> None:
+    """La config ya sembrada en una base en uso no cambia al tocar CONFIG_INICIAL.
+    Aqui se agregan los tipos de necesidad nuevos (p. ej. "Administrativo") sin
+    pisar los que haya editado financiera."""
+    from . import servicios
+    from .ajustes import CONFIG_INICIAL
+
+    actuales = list(servicios.config(db, "tipos") or [])
+    faltan = [t for t in CONFIG_INICIAL["tipos"] if t not in actuales]
+    if faltan:
+        servicios.guardar_config(db, "tipos", actuales + faltan)
+        log.info("Tipos de necesidad agregados: %s", ", ".join(faltan))
 
 
 def importar_proveedores(db: Session) -> int:

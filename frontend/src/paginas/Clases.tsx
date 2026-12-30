@@ -6,7 +6,7 @@ import { toast } from 'sonner'
 import { api } from '../api'
 import { useSesion } from '../auth'
 import { Aviso, Boton, Campo, Cargando, EncabezadoPagina, Insignia, Modal, Vacio, ZonaArchivo } from '../componentes/ui'
-import type { Clase, ClaseResumen, InformeGuia } from '../tipos'
+import type { Catalogos, Clase, ClaseResumen, Docente as DocenteContacto, InformeGuia } from '../tipos'
 import { hace } from '../util'
 
 export interface Docente { id: number; nombre: string; email: string; whatsapp: string }
@@ -25,9 +25,9 @@ export function Clases() {
   }, [parametros, setParametros])
 
   const grupos = useMemo(() => {
-    const filtradas = (data?.clases ?? []).filter((c) => `${c.nombre} ${c.programa} ${c.profesor ?? ''}`.toLowerCase().includes(q.toLowerCase()))
+    const filtradas = (data?.clases ?? []).filter((c) => `${c.nombre} ${c.programa_nombre ?? c.programa} ${c.docente ?? ''}`.toLowerCase().includes(q.toLowerCase()))
     const g = new Map<string, ClaseResumen[]>()
-    for (const c of filtradas) g.set(c.programa || 'Sin programa', [...(g.get(c.programa || 'Sin programa') ?? []), c])
+    for (const c of filtradas) { const k = c.programa_nombre || c.programa || 'Sin programa'; g.set(k, [...(g.get(k) ?? []), c]) }
     return [...g.entries()]
   }, [data, q])
 
@@ -91,17 +91,21 @@ function TarjetaClase({ c, retraso }: { c: ClaseResumen; retraso: number }) {
         {curso ? <Insignia estado={curso.estado} texto={curso.estado_texto} /> : <span className="text-xs text-slate-400">Sin abrir este semestre</span>}
       </div>
       <h3 className="mt-4 line-clamp-2 text-[17px] font-semibold leading-snug text-slate-950 group-hover:text-marca-800">{c.nombre}</h3>
-      <p className="mt-1 flex items-center gap-1.5 text-xs text-slate-500"><UserRound className="size-3.5" />{c.profesor ?? 'Sin profesor asignado'}</p>
+      <p className="mt-1 flex items-center gap-1.5 text-xs text-slate-500"><UserRound className="size-3.5" />{c.docente ?? c.profesor ?? 'Sin docente asignado'}</p>
       <div className="mt-4 flex gap-4 text-xs text-slate-500">
         <span><b className="titulo text-base text-slate-900">{c.n_materiales}</b> materiales</span>
         <span><b className="titulo text-base text-slate-900">{c.semestres}</b> semestre(s)</span>
         {curso && <span><b className="titulo text-base text-slate-900">{curso.estudiantes}</b> estudiantes</span>}
       </div>
-      {curso?.ultimo_mensaje && (
+      {curso?.validacion && (
         <div className="mt-4 flex items-start gap-2 rounded-xl bg-black/25 p-2.5 text-xs text-slate-600">
           <MessageCircle className="mt-0.5 size-3.5 shrink-0 text-marca-500" />
-          <span className="line-clamp-2">{curso.ultimo_mensaje.texto.replace(/[*_]/g, '')}</span>
-          <span className="ml-auto shrink-0 text-[10px] text-slate-400">{hace(curso.ultimo_mensaje.creado_en)}</span>
+          <span className="line-clamp-2">
+            {curso.validacion.estado === 'ok' ? 'El docente dio el visto bueno.'
+              : curso.validacion.estado === 'comentada' ? `El docente dejó ${curso.validacion.comentarios.length} comentario(s).`
+              : 'Enviado al docente para validar.'}
+          </span>
+          {curso.validacion.ok_en && <span className="ml-auto shrink-0 text-[10px] text-slate-400">{hace(curso.validacion.ok_en)}</span>}
         </div>
       )}
     </Link>
@@ -159,15 +163,20 @@ function ModalDesdeGuia({ abierto, alCerrar }: { abierto: boolean; alCerrar: () 
 export function ModalClase({ abierto, alCerrar, clase }: { abierto: boolean; alCerrar: () => void; clase?: Clase }) {
   const qc = useQueryClient()
   const navegar = useNavigate()
-  const { data: docentes } = useDocentes(abierto)
-  const [d, setD] = useState({ nombre: '', programa: '', codigo_q10: '', profesor_id: '' as string | number, notas: '', activa: true })
+  const { data: cat } = useQuery({ queryKey: ['catalogos'], queryFn: () => api<Catalogos>('/catalogos'), staleTime: 300_000 })
+  const { data: docentes } = useQuery({ queryKey: ['docentes-contacto'], queryFn: () => api<DocenteContacto[]>('/academico/docentes'), enabled: abierto })
+  const vacio = { nombre: '', programa_id: '' as string | number, asignatura_id: '' as string | number, codigo_q10: '', docente_id: '' as string | number, notas: '', activa: true }
+  const [d, setD] = useState(vacio)
   useEffect(() => {
-    if (abierto) setD(clase ? { nombre: clase.nombre, programa: clase.programa, codigo_q10: clase.codigo_q10, profesor_id: clase.profesor_id ?? '', notas: clase.notas, activa: clase.activa }
-      : { nombre: '', programa: '', codigo_q10: '', profesor_id: '', notas: '', activa: true })
-  }, [abierto, clase])
+    if (abierto) setD(clase ? { nombre: clase.nombre, programa_id: clase.programa_id ?? '', asignatura_id: clase.asignatura_id ?? '', codigo_q10: clase.codigo_q10, docente_id: clase.docente_id ?? '', notas: clase.notas, activa: clase.activa } : vacio)
+  }, [abierto, clase]) // eslint-disable-line react-hooks/exhaustive-deps
   const guardar = useMutation({
     mutationFn: () => api<Clase>(clase ? `/clases/${clase.id}` : '/clases', {
-      metodo: clase ? 'PUT' : 'POST', cuerpo: { ...d, profesor_id: d.profesor_id ? Number(d.profesor_id) : null },
+      metodo: clase ? 'PUT' : 'POST', cuerpo: {
+        nombre: d.nombre, codigo_q10: d.codigo_q10, notas: d.notas, activa: d.activa, programa: '',
+        asignatura_id: d.asignatura_id ? Number(d.asignatura_id) : null,
+        docente_id: d.docente_id ? Number(d.docente_id) : null,
+      },
     }),
     onSuccess: (c) => {
       qc.invalidateQueries({ queryKey: ['clases'] })
@@ -177,19 +186,31 @@ export function ModalClase({ abierto, alCerrar, clase }: { abierto: boolean; alC
     },
     onError: (e: Error) => toast.error(e.message),
   })
+  const asignaturas = cat?.programas.find((p) => p.id === Number(d.programa_id))?.asignaturas ?? []
   return (
     <Modal abierto={abierto} alCerrar={alCerrar} titulo={clase ? 'Editar clase' : 'Nueva clase'}
       pie={<><Boton variante="secundario" onClick={alCerrar}>Cancelar</Boton><Boton cargando={guardar.isPending} disabled={d.nombre.length < 3} onClick={() => guardar.mutate()}>Guardar</Boton></>}>
       <div className="grid gap-3 sm:grid-cols-2">
         <Campo etiqueta="Nombre de la clase" className="sm:col-span-2"><input className="entrada" value={d.nombre} onChange={(e) => setD({ ...d, nombre: e.target.value })} /></Campo>
-        <Campo etiqueta="Programa"><input className="entrada" value={d.programa} onChange={(e) => setD({ ...d, programa: e.target.value })} /></Campo>
-        <Campo etiqueta="Código Q10"><input className="entrada" value={d.codigo_q10} onChange={(e) => setD({ ...d, codigo_q10: e.target.value })} placeholder="Cuando haya acceso" /></Campo>
-        <Campo etiqueta="Profesor" className="sm:col-span-2">
-          <select className="entrada" value={d.profesor_id} onChange={(e) => setD({ ...d, profesor_id: e.target.value })}>
-            <option value="">— Sin asignar —</option>
-            {docentes?.map((x) => <option key={x.id} value={x.id}>{x.nombre} · {x.email}</option>)}
+        <Campo etiqueta="Programa / carrera">
+          <select className="entrada" value={d.programa_id} onChange={(e) => setD({ ...d, programa_id: e.target.value, asignatura_id: '' })}>
+            <option value="">— Sin programa —</option>
+            {cat?.programas.map((p) => <option key={p.id} value={p.id}>{p.nombre}</option>)}
           </select>
         </Campo>
+        <Campo etiqueta="Asignatura">
+          <select className="entrada" value={d.asignatura_id} disabled={!d.programa_id} onChange={(e) => setD({ ...d, asignatura_id: e.target.value })}>
+            <option value="">— Sin asignatura —</option>
+            {asignaturas.map((a) => <option key={a.id} value={a.id}>{a.nombre}</option>)}
+          </select>
+        </Campo>
+        <Campo etiqueta="Docente (contacto)">
+          <select className="entrada" value={d.docente_id} onChange={(e) => setD({ ...d, docente_id: e.target.value })}>
+            <option value="">— Sin asignar —</option>
+            {docentes?.map((x) => <option key={x.id} value={x.id}>{x.nombre}</option>)}
+          </select>
+        </Campo>
+        <Campo etiqueta="Código Q10"><input className="entrada" value={d.codigo_q10} onChange={(e) => setD({ ...d, codigo_q10: e.target.value })} placeholder="Cuando haya acceso" /></Campo>
         <Campo etiqueta="Notas" className="sm:col-span-2"><textarea className="entrada" rows={2} value={d.notas} onChange={(e) => setD({ ...d, notas: e.target.value })} /></Campo>
         {clase && <label className="flex items-center gap-2 text-sm"><input type="checkbox" className="size-4 accent-[#8dc63f]" checked={d.activa} onChange={(e) => setD({ ...d, activa: e.target.checked })} /> Clase activa</label>}
       </div>

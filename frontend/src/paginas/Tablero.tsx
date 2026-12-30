@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query'
 import {
-  ArrowRight, BookOpenCheck, Brain, CircleDollarSign, ClipboardList, Loader2, MessageCircle, PiggyBank, Plus,
+  ArrowRight, BookOpenCheck, Brain, CircleDollarSign, ClipboardCheck, ClipboardList, Loader2, PiggyBank, Plus,
   ShoppingCart, Sparkles,
 } from 'lucide-react'
 import type { ReactNode } from 'react'
@@ -14,7 +14,8 @@ import { TEXTO_ACCION, hace, pesos } from '../util'
 interface Tarea { clave: string; titulo: string; tipo: 'req' | 'oc' | 'curso'; elementos: (RequerimientoResumen | OrdenResumen | Curso)[]; total: number }
 interface DatosTablero {
   kpis: {
-    por_aprobar: number; por_aprobar_valor: number; comprometido_mes: number; ordenes_mes: number; conversaciones: number
+    por_aprobar: number; por_aprobar_valor: number; comprometido_mes: number; ordenes_mes: number
+    validando: number; validados: number
     cotizando: number; ahorro_estimado: number; items_cotizados: number; por_memoria: number
     duracion_media_estudio_s: number | null; memoria: number; clases: number
   }
@@ -31,7 +32,8 @@ function saludo() {
 
 const ICONO_TAREA: Record<string, ReactNode> = {
   aprobar: <CircleDollarSign className="size-4" />, ayuda: <Sparkles className="size-4" />, pagar: <ShoppingCart className="size-4" />,
-  recibir: <ShoppingCart className="size-4" />, conversar: <MessageCircle className="size-4" />, borradores: <ClipboardList className="size-4" />,
+  recibir: <ShoppingCart className="size-4" />, validados: <ClipboardCheck className="size-4" />, validando: <ClipboardCheck className="size-4" />,
+  borradores: <ClipboardList className="size-4" />,
 }
 
 export function Tablero() {
@@ -40,6 +42,7 @@ export function Tablero() {
   if (!data) return <Cargando />
   const k = data.kpis
   const financiera = tiene('financiera')
+  const clases = tiene('financiera', 'revisor')
 
   return (
     <>
@@ -50,7 +53,7 @@ export function Tablero() {
           ? 'El agente lee las guías, conversa con los profesores, cotiza y arma las órdenes. A usted le toca aprobar.'
           : 'Pídale al agente lo que necesite comprar, o revise lo que propone para sus clases.'}
         acciones={<>
-          {financiera && <Link to="/clases?nueva=1"><Boton variante="secundario" icono={<BookOpenCheck className="size-4" />}>Clase desde guía</Boton></Link>}
+          {clases && <Link to="/clases?nueva=1"><Boton variante="secundario" icono={<BookOpenCheck className="size-4" />}>Clase desde guía</Boton></Link>}
           <Link to="/requerimientos/nuevo"><Boton icono={<Plus className="size-4" />}>Nuevo requerimiento</Boton></Link>
         </>}
       />
@@ -64,8 +67,8 @@ export function Tablero() {
         ) : (
           <Cifra acento etiqueta="Cotizando ahora" icono={<Loader2 className="size-4" />} valor={k.cotizando} detalle="requerimientos" />
         )}
-        <Cifra etiqueta="Conversaciones abiertas" icono={<MessageCircle className="size-4" />} valor={k.conversaciones}
-               detalle="esperando respuesta del profesor" />
+        <Cifra etiqueta="Validadas por el docente" icono={<ClipboardCheck className="size-4" />} valor={k.validados}
+               detalle={`${k.validando} en validación`} />
         <Cifra etiqueta="Ahorro estimado" icono={<PiggyBank className="size-4" />} valor={pesos(k.ahorro_estimado)}
                detalle="frente a la mediana del mercado" />
         <Cifra etiqueta="Memoria del agente" icono={<Brain className="size-4" />} valor={k.memoria.toLocaleString('es-CO')}
@@ -149,12 +152,12 @@ function FilaTarea({ tipo, e }: { tipo: Tarea['tipo']; e: RequerimientoResumen |
     const c = e as Curso
     return (
       <li><Link to={`/clases/${c.clase_id}?curso=${c.id}`} className="flex items-center gap-3 px-5 py-3 transition hover:bg-slate-50">
-        <span className="grid size-9 shrink-0 place-items-center rounded-full bg-[#1f5c3a] text-white"><MessageCircle className="size-4" /></span>
+        <span className="grid size-9 shrink-0 place-items-center rounded-full bg-[#1f5c3a] text-white"><ClipboardCheck className="size-4" /></span>
         <div className="min-w-0 flex-1">
           <p className="truncate text-sm font-medium text-slate-900">{c.clase} · {c.estudiantes} estudiantes</p>
-          <p className="truncate text-xs text-slate-500">{c.ultimo_mensaje?.texto.replace(/\*/g, '').slice(0, 90)}</p>
+          <p className="truncate text-xs text-slate-500">{c.periodo} · {c.propuesta.length} materiales{c.docente ? ` · ${c.docente}` : ''}</p>
         </div>
-        <span className="text-[11px] text-slate-400">{hace(c.actualizado_en)}</span>
+        <Insignia estado={c.estado} texto={c.estado_texto} />
       </Link></li>
     )
   }

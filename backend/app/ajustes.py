@@ -163,7 +163,7 @@ CONFIG_INICIAL: dict = {
         "Maquinaria (camión, montacarga, JCB, John Deere)", "Criminalística, archivo",
         "Ambientes de sistemas / zona administrativa", "Cocina", "Laboratorio de electrónica",
     ],
-    "tipos": ["Académico", "Infraestructura", "Publicidad / Papelería", "Extracurricular"],
+    "tipos": ["Académico", "Administrativo", "Infraestructura", "Publicidad / Papelería", "Extracurricular"],
     "unidades": ["UND", "PAQ", "CAJA", "RESMA", "ROLLO", "GALÓN", "LITRO", "KG", "METRO", "PAR",
                  "JUEGO", "KIT", "SERVICIO"],
 }

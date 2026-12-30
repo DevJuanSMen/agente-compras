@@ -116,8 +116,9 @@ def cancelar(db: Session, req: Requerimiento, usuario: Usuario, motivo: str) -> 
     for o in req.ordenes:
         if o.estado == "pendiente_aprobacion":
             o.estado = "anulada"
+    # Detener el estudio en cola o en curso: el trabajador lo ve y se detiene.
     for e in req.estudios:
-        if e.estado in ("en_cola",):
+        if e.estado in ("en_cola", "en_proceso"):
             e.estado = "cancelado"
     req.estado = "cancelado"
     req.motivo_rechazo = motivo
@@ -250,6 +251,31 @@ def _verificar_seleccion(item: ItemRequerimiento) -> dict:
             "agotado": o.disponible is False or "cantidad insuficiente" in v.detalle.lower()}
 
 
+def oferta_acordada(item: ItemRequerimiento) -> Oferta:
+    """Item "no cotizar": el precio se acordo en persona. Se arma una oferta
+    congelada para que entre a la orden sin pasar por la web (metodo "manual",
+    que `verificar_selecciones` trata como sin tienda). `fuente="acordado"` la
+    distingue de una cotizacion formal en la generacion de la orden."""
+    import math
+
+    from agente_compras.mercado.modelos import Verificacion
+
+    cantidad = item.cantidad if item.cantidad > 0 else 1
+    precio = float(item.precio_acordado or 0)
+    nombre = item.proveedor_acordado_nombre or "Proveedor acordado"
+    o = Oferta(
+        id=f"acordado-{item.id}", fuente="acordado", tienda=nombre, titulo=item.descripcion,
+        precio=precio, metodo="manual", relevancia="exacto", unidades_paquete=1,
+        precio_unitario=precio, paquetes_necesarios=math.ceil(cantidad - 1e-9),
+        costo_total=math.ceil(cantidad - 1e-9) * precio, vendedor=nombre, disponible=True,
+        sku=f"prov-{item.proveedor_acordado_id}" if item.proveedor_acordado_id else "",
+        notas=["Precio acordado en persona (sin cotización web)"],
+    )
+    o.verificacion = Verificacion(ok=True, precio_pagina=precio, metodo="acordado",
+                                  detalle="Precio acordado en persona")
+    return o
+
+
 SIN_TIENDA = ("manual", "historico")
 
 
@@ -262,7 +288,9 @@ def verificar_selecciones(items: list[ItemRequerimiento]) -> list[dict]:
             informes.append({"item_id": i.id, "oferta": i.seleccion, "ok": True, "cambio": False,
                              "agotado": False, "precio_antes": i.seleccion.get("precio"),
                              "precio_ahora": i.seleccion.get("precio"),
-                             "detalle": "Cotización formal del proveedor"
+                             "detalle": "Precio acordado en persona (sin cotización web)"
+                             if i.seleccion.get("fuente") == "acordado" else
+                             "Cotización formal del proveedor"
                              if i.seleccion.get("metodo") == "manual" else
                              "Precio de la última compra al proveedor habitual"})
     return informes
@@ -279,6 +307,10 @@ def generar_ordenes(db: Session, req: Requerimiento, usuario: Usuario, *, forma_
     exigir_estado(req, "estudio_listo")
     ya = items_en_ordenes(req)
     candidatos = [i for i in req.items if not i.excluido and i.id not in ya]
+    # Items "no cotizar": su precio ya esta acordado; se congela la oferta para la orden.
+    for i in candidatos:
+        if i.no_cotizar and not i.seleccion:
+            i.seleccion = oferta_acordada(i).model_dump(mode="json")
     sin_eleccion = [i for i in candidatos if not i.seleccion]
     items = [i for i in candidatos if i.seleccion]
     if sin_eleccion and not dejar_pendientes:
@@ -322,8 +354,9 @@ def generar_ordenes(db: Session, req: Requerimiento, usuario: Usuario, *, forma_
     grupos: dict[str, list[ItemRequerimiento]] = {}
     for i in items:
         sel = i.seleccion
-        # Proveedores sin tienda en linea (cotizacion o memoria): una sola orden por proveedor.
-        clave = (f"local|{_normal(sel.get('tienda', '')).strip()}" if sel.get("fuente") in ("manual", "memoria")
+        # Proveedores sin tienda en linea (cotizacion, memoria o precio acordado): una orden por proveedor.
+        clave = (f"local|{_normal(sel.get('tienda', '')).strip()}"
+                 if sel.get("fuente") in ("manual", "memoria", "acordado")
                  else f"{sel.get('fuente')}|{sel.get('tienda')}")
         grupos.setdefault(clave, []).append(i)
 
@@ -335,10 +368,11 @@ def generar_ordenes(db: Session, req: Requerimiento, usuario: Usuario, *, forma_
         if fuente == "manual":
             c = db.get(CotizacionManual, int(str(sel0["id"]).split("-")[1]))
             proveedor = db.get(Proveedor, c.proveedor_id) if c and c.proveedor_id else None
-        elif fuente == "memoria":
+        elif fuente in ("memoria", "acordado"):
             sku = str(sel0.get("sku") or "")
             proveedor = db.get(Proveedor, int(sku[5:])) if sku.startswith("prov-") else None
-            proveedor = proveedor or memoria.buscar_proveedor(db, sel0.get("tienda", ""))
+            if fuente == "memoria":
+                proveedor = proveedor or memoria.buscar_proveedor(db, sel0.get("tienda", ""))
         else:
             proveedor = buscar_proveedor(db, sel0.get("tienda", ""), fuente)
         oc = OrdenCompra(
@@ -350,8 +384,8 @@ def generar_ordenes(db: Session, req: Requerimiento, usuario: Usuario, *, forma_
             proveedor_contacto=" · ".join(x for x in [
                 proveedor.direccion if proveedor else "", proveedor.ciudad if proveedor else "",
                 proveedor.telefono if proveedor else "", proveedor.email if proveedor else "",
-                sel0.get("dominio", "") if fuente not in ("manual", "memoria") else ""] if x),
-            canal="proveedor_directo" if fuente in ("manual", "memoria") else "tienda_en_linea",
+                sel0.get("dominio", "") if fuente not in ("manual", "memoria", "acordado") else ""] if x),
+            canal="proveedor_directo" if fuente in ("manual", "memoria", "acordado") else "tienda_en_linea",
             forma_pago=forma_pago, observaciones=observaciones or req.destino or "",
             retefuente_pct=imp["retefuente_pct"], reteica_x_mil=imp["reteica_x_mil"],
             creada_por_id=usuario.id, verificada_en=_ahora(),
@@ -361,6 +395,8 @@ def generar_ordenes(db: Session, req: Requerimiento, usuario: Usuario, *, forma_
         iva_linea = retenciones.iva_proveedor(proveedor, iva_defecto)
         for n, i in enumerate(grupo):
             sel = i.seleccion
+            # Precio acordado en persona: se toma tal cual, sin calcular IVA encima.
+            iva_item = 0.0 if sel.get("fuente") == "acordado" else iva_linea
             paquetes = sel.get("paquetes_necesarios") or i.cantidad
             unidades = sel.get("unidades_paquete") or 1
             desc = i.descripcion.upper()
@@ -370,7 +406,7 @@ def generar_ordenes(db: Session, req: Requerimiento, usuario: Usuario, *, forma_
                 desc += f" (PRESENTACIÓN X{unidades:g})"
             oc.lineas.append(LineaOrden(
                 item_id=i.id, posicion=n, descripcion=desc[:500], cantidad=float(paquetes),
-                vr_unitario=float(sel["precio"]), iva_pct=iva_linea, rete_pct=0,
+                vr_unitario=float(sel["precio"]), iva_pct=iva_item, rete_pct=0,
                 iva_incluido=_precio_con_iva(db, sel), tipo=retenciones.tipo_de_unidad(i.unidad),
                 url_fuente=sel.get("url", ""), oferta=sel,
             ))

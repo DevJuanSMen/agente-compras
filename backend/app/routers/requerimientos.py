@@ -7,7 +7,7 @@ from typing import Optional
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.responses import Response
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
@@ -37,6 +37,20 @@ class ItemEntrada(BaseModel):
     marca_preferida: str = ""
     acepta_equivalentes: bool = True
     observaciones: str = ""
+    # El agente no cotiza este item: precio acordado en persona (ver flujo.py).
+    no_cotizar: bool = False
+    precio_acordado: Optional[float] = None
+    proveedor_acordado_id: Optional[int] = None
+    proveedor_acordado_nombre: str = ""
+
+    @model_validator(mode="after")
+    def _validar_acordado(self):
+        if self.no_cotizar:
+            if not self.precio_acordado or self.precio_acordado <= 0:
+                raise ValueError("Un ítem sin cotización necesita el precio acordado")
+            if not (self.proveedor_acordado_nombre or "").strip() and not self.proveedor_acordado_id:
+                raise ValueError("Un ítem sin cotización necesita el proveedor acordado")
+        return self
 
 
 class RequerimientoEntrada(BaseModel):
@@ -44,6 +58,8 @@ class RequerimientoEntrada(BaseModel):
     area: str = ""
     destino: str = Field(min_length=2)
     tipo: str = ""
+    programa_id: Optional[int] = None
+    asignatura_id: Optional[int] = None
     fecha_requerida: Optional[date] = None
     prioridad: str = "normal"
     justificacion: str = ""
@@ -92,6 +108,7 @@ def _validar_fuentes(datos: RequerimientoEntrada) -> None:
 
 def _aplicar(req: Requerimiento, datos: RequerimientoEntrada) -> None:
     req.nombre_cargo, req.area, req.destino, req.tipo = datos.nombre_cargo, datos.area, datos.destino, datos.tipo
+    req.programa_id, req.asignatura_id = datos.programa_id, datos.asignatura_id
     req.fecha_requerida, req.prioridad, req.justificacion = datos.fecha_requerida, datos.prioridad, datos.justificacion
     req.fuentes = datos.fuentes
     req.sitios_extra = [s.strip() for s in datos.sitios_extra if s.strip()][:8]

@@ -51,3 +51,45 @@ def responder(token: str, datos: Mensaje, db: Session = Depends(obtener_sesion))
     cotizacion_wa.recibir(db, s, datos.texto, canal=s.canal)
     db.commit()
     return _vista(db, s)
+
+
+# --- Validacion de la propuesta de un curso por el docente ------------------
+def _validacion(db: Session, token: str):
+    from ..modelos import ValidacionCurso
+
+    v = db.scalar(select(ValidacionCurso).where(ValidacionCurso.token == token))
+    if not v:
+        raise HTTPException(404, "Enlace no válido")
+    return v
+
+
+@router.get("/validar/{token}")
+def ver_validacion(token: str, db: Session = Depends(obtener_sesion)):
+    from .. import validacion
+
+    return validacion.vista_publica(db, _validacion(db, token))
+
+
+class Comentario(BaseModel):
+    texto: str = Field(min_length=1, max_length=1000)
+    tipo: str = "nota"  # agregar | quitar | nota
+
+
+@router.post("/validar/{token}/comentario")
+def comentar_validacion(token: str, datos: Comentario, db: Session = Depends(obtener_sesion)):
+    from .. import validacion
+
+    v = _validacion(db, token)
+    validacion.comentar(db, v, datos.texto, datos.tipo, de="docente")
+    db.commit()
+    return validacion.vista_publica(db, v)
+
+
+@router.post("/validar/{token}/ok")
+def aprobar_validacion(token: str, db: Session = Depends(obtener_sesion)):
+    from .. import validacion
+
+    v = _validacion(db, token)
+    validacion.marcar_ok(db, v)
+    db.commit()
+    return validacion.vista_publica(db, v)

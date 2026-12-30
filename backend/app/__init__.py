@@ -7,4 +7,4 @@ RAIZ_PROYECTO = pathlib.Path(__file__).resolve().parents[2]
 if str(RAIZ_PROYECTO) not in sys.path:
     sys.path.insert(0, str(RAIZ_PROYECTO))
 
-VERSION = "2.0.0"
+VERSION = "2.1.0"
